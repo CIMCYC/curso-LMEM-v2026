@@ -36,13 +36,16 @@ slides/*.pptx
 # --- rendered exercise documents: render locally ---
 exercises/scripts/*.html
 
-# --- lexical decision task: only the export of the class of 13 Nov 2026 is
-# published; the pilot and the processed data stay local ---
+# --- lexical decision task: only the export of the class of 13 Nov 2026 and
+# the clean data made from it (ldt_rt.csv) are published; the pilot and any
+# other processed data stay local ---
 exercises/data/raw_data/jatos_results_*.txt
 !exercises/data/raw_data/jatos_results_20261113134704.txt
-exercises/data/processed_data/
+exercises/data/processed_data/*
+!exercises/data/processed_data/ldt_rt.csv
 
 # --- data that the scripts download themselves (Brown, 2021, from OSF) ---
 exercises/data/raw_data/rt_dummy_data.csv
 exercises/data/raw_data/rt_dummy_data_interaction.csv
 exercises/data/raw_data/acc_dummy_data.csv
+.Rproj.user

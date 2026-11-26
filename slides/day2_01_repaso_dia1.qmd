@@ -1,0 +1,973 @@
+---
+title: "2.1 · Repaso del Día 1"
+subtitle: "El modelo lineal mixto con `sleepstudy`"
+abstract: |
+  Lo esencial del Día 1 con un solo ejemplo, el modelo de interceptos y pendientes variables de `sleepstudy`: qué parte de la sintaxis de R son los efectos fijos y cuál los aleatorios, la notación matemática, cómo leer la salida, REML y ML, el p-valor de un efecto fijo (el test de razón de verosimilitudes con la misma estructura aleatoria en los dos modelos, `lmerTest` y `afex::mixed()`), los supuestos del modelo, cómo redactarlo y el modelo generativo con los parámetros estimados, con un ejemplo de cómo generar datos nuevos.
+author: "Filip Andras — CIMCYC, Universidad de Granada"
+date: today
+date-format: "D MMMM YYYY"
+lang: es
+format:
+  html:
+    theme: cosmo
+    toc: true
+    toc-location: left
+    toc-depth: 3
+    embed-resources: true
+    code-fold: false     # tutorial: el código se muestra siempre
+    code-tools: true
+    fig-format: retina   # 2x para pantallas HiDPI; cada figura se muestra a su tamaño de diseño
+    grid:
+      body-width: 780px     # ~85 caracteres de prosa; 80 de código sin partir
+      sidebar-width: 220px
+      margin-width: 400px   # figuras al margen (Tufte)
+    include-in-header:
+      - text: |
+          <style>
+          /* no horizontal scrollbar on wide console output (required) */
+          pre { white-space: pre-wrap; word-wrap: break-word; }
+          /* rendered output (results/console): grey left edge. Code chunks left unstyled. */
+          div.cell-output, div.cell-output-stdout {
+            border-left: 4px solid #bdbdbd;
+            border-radius: 4px;
+            background-color: #fcfcfc;
+            padding-left: 0.6em;
+            margin-top: 0.3em;
+          }
+          /* figures: no box (Tufte-like margin figures) */
+          div.cell-output-display { border-left: none; background-color: transparent; padding-left: 0; }
+          /* margin notes: space between paragraphs (Quarto removes it by default) */
+          .column-margin.column-container p { margin-bottom: 0.7em; }
+          .column-margin.column-container p:last-child { margin-bottom: 0; }
+          /* comments inside code chunks: green */
+          code span.co { color: #2e7d32 !important; }
+          </style>
+execute:
+  echo: true
+  warning: false
+  message: false
+---
+
+```{r}
+#| label: setup
+#| include: false
+
+# install.packages(c("tidyverse", "lme4", "patchwork", "lmerTest", "afex",
+#                    "performance", "see"))
+library(tidyverse)
+library(lme4)
+library(patchwork)  # para juntar paneles en las figuras ilustrativas
+
+options(scipen = 999, width = 80)  # emparejado con body-width: 780px
+
+# Estética común de las figuras ilustrativas (solo presentación)
+theme_tut <- theme_classic(base_size = 11) +
+  theme(plot.title = element_text(size = 11, face = "bold"),
+        plot.title.position = "plot")
+```
+
+# Los datos
+
+> `sleepstudy` (Belenky et al., 2003), el conjunto de datos que trae `lme4`. Dieciocho personas durmieron tres horas por noche durante nueve días, y cada día se midió su tiempo medio de reacción. Cada persona aporta diez medidas, una por día.
+
+![](images/sleepstudy_sleep_deprivation_3h.jpg){fig-alt="Dibujo: la misma persona, cada vez más cansada después de varias noches durmiendo tres horas." width=600 fig-align="center"}
+
+```{r}
+#| label: review-data
+
+data("sleepstudy", package = "lme4")
+sleep <- as_tibble(sleepstudy)
+print(sleep)
+```
+
+```{r}
+#| label: review-figures-setup
+#| include: false
+
+# El modelo de interceptos y pendientes variables, para las figuras
+sleep_model_slopes <- lmer(Reaction ~ 1 + Days +
+                             (1 + Days | Subject),
+                           data = sleep)
+
+# El intercepto y la pendiente de cada participante según el modelo
+subject_coefs <- coef(sleep_model_slopes)$Subject |>
+  rownames_to_column(var = "Subject") |>
+  rename(subject_intercept = `(Intercept)`, subject_slope = Days)
+```
+
+# El modelo: interceptos y pendientes variables
+
+Cada participante tiene su propio intercepto y su propia pendiente de los días. Los dieciocho participantes:
+
+```{r}
+#| label: review-all-subjects
+#| echo: false
+#| fig-width: 8
+#| fig-height: 5.6
+
+# La figura de la introducción conceptual del Día 1, con los dieciocho
+# participantes: línea continua, la estimación poblacional; discontinua, la
+# de cada participante; en rojo, los residuos
+all_fitted <- sleep |>
+  mutate(Subject = as.character(Subject)) |>
+  left_join(subject_coefs, by = join_by(Subject)) |>
+  mutate(fitted_value = subject_intercept + subject_slope * Days)
+
+ggplot(data = all_fitted, mapping = aes(x = Days, y = Reaction)) +
+  geom_abline(intercept = fixef(sleep_model_slopes)[1],
+              slope = fixef(sleep_model_slopes)[2], linewidth = 0.9) +
+  geom_abline(data = subject_coefs,
+              mapping = aes(intercept = subject_intercept,
+                            slope = subject_slope),
+              linewidth = 0.7, colour = "grey30", linetype = "dashed") +
+  geom_segment(mapping = aes(xend = Days, yend = fitted_value),
+               colour = "firebrick", linewidth = 0.5) +
+  geom_point(size = 1.3, colour = "grey45") +
+  facet_wrap(facets = vars(Subject), nrow = 3,
+             labeller = as_labeller(\(id) paste("Sujeto", id))) +
+  scale_x_continuous(breaks = c(0, 3, 6, 9)) +
+  labs(x = "D\u00edas de privaci\u00f3n de sue\u00f1o",
+       y = "Tiempo de reacci\u00f3n (ms)") +
+  theme_tut +
+  theme(strip.background = element_blank(),
+        strip.text = element_text(face = "bold"))
+```
+
+La línea continua es lo que el modelo estima para el participante medio. Las discontinuas, lo que estima para cada participante. Los segmentos rojos son los residuos: la distancia de cada dato a la recta de su participante.
+
+## La sintaxis de R
+
+$$
+\texttt{Reaction} \;\sim\; \underbrace{\texttt{1 + Days}}_{\color{#C0392B}{\textstyle\text{efectos fijos}}} \;+\; \underbrace{\texttt{(1 + Days | Subject)}}_{\color{#C0392B}{\textstyle\text{efectos aleatorios}}}
+$$
+
+- **Efectos fijos**, `1 + Days`: el intercepto y la pendiente de los días del participante medio. Es la línea continua, la misma en todos los paneles.
+- **Efectos aleatorios**, `(1 + Days | Subject)`: lo que va a la izquierda de la barra varía según lo que va a la derecha. El intercepto (`1`) y la pendiente de los días (`Days`) son distintos para cada participante (`Subject`). Son las líneas discontinuas.
+
+## La notación matemática
+
+El mismo modelo, escrito como ecuación:
+
+$$
+\color{#003153}{\boldsymbol{\begin{aligned}
+&y = {\color{firebrick}\alpha} + u_j + ({\color{firebrick}\beta} + v_j) \cdot \textbf{días} + \varepsilon \\[0.9em]
+&u_j \sim N(0, {\color{firebrick}\tau_\alpha^2}) \\
+&v_j \sim N(0, {\color{firebrick}\tau_\beta^2}) \\
+&\textbf{cor}(u_j, v_j) = {\color{firebrick}\rho} \\
+&\varepsilon \sim N(0, {\color{firebrick}\sigma^2})
+\end{aligned}}}
+$$
+
+::::: {.column-margin}
+::: {data-math-row="1"}
+$\alpha$ alfa, $\beta$ beta: el intercepto y la pendiente.
+:::
+
+::: {data-math-row="2"}
+$u_j$ "u sub jota": desviación del intercepto. $\tau_\alpha$, tau: su desviación típica.
+:::
+
+::: {data-math-row="3"}
+$v_j$ "uve sub jota": desviación de la pendiente. $\tau_\beta$: su desviación típica.
+:::
+
+::: {data-math-row="4"}
+$\rho$ ro: la correlación entre interceptos y pendientes.
+:::
+
+::: {data-math-row="5"}
+$\varepsilon$ épsilon: el residuo. $\sigma$ sigma: su desviación típica.
+:::
+:::::
+
+En rojo, los parámetros que estima el modelo: los dos efectos fijos, $\alpha$ y $\beta$, tres desviaciones típicas, $\tau_\alpha$, $\tau_\beta$ y $\sigma$, y una correlación, $\rho$.
+
+Es la recta de siempre, $\alpha$ y $\beta$, con una novedad: el subíndice $j$, que aquí es el participante. $u_j$ es cuánto se aparta el intercepto del participante $j$ del intercepto general. $v_j$ es cuánto se aparta su pendiente de la pendiente general. Las desviaciones salen de una normal centrada en cero, y lo que el modelo estima es su desviación típica, $\tau$. $\rho$ es la correlación entre las dos desviaciones: si quienes tienen el intercepto más alto tienen también la pendiente mayor.
+
+En la sintaxis de R, $\alpha$ y $\beta$ son los efectos fijos, `1 + Days`. $u_j$ y $v_j$ son los efectos aleatorios, `(1 + Days | Subject)`.
+
+Todas las rectas juntas y lo que el modelo estima:
+
+```{r}
+#| label: review-estimates-figure
+#| echo: false
+#| fig-width: 6
+#| fig-height: 5.2
+
+# El panel (c) de la figura de la introducción conceptual del Día 1. Arriba:
+# línea negra, la poblacional; grises, cada participante; el cuadrado, el
+# intercepto (día 0). Abajo, un histograma por término estimado: los residuos
+# (N = 180) y las desviaciones de cada participante respecto al intercepto y
+# a la pendiente poblacional (N = 18).
+coefs_slopes <- coef(sleep_model_slopes)$Subject
+p_lines <- ggplot(data = sleep, mapping = aes(x = Days, y = Reaction)) +
+  geom_blank() +
+  geom_vline(xintercept = 0, linetype = "dashed", linewidth = 0.4) +
+  geom_abline(data = coefs_slopes,
+              mapping = aes(intercept = `(Intercept)`, slope = Days),
+              colour = "grey60", linewidth = 0.3) +
+  geom_abline(intercept = fixef(sleep_model_slopes)[1],
+              slope = fixef(sleep_model_slopes)[2], linewidth = 1) +
+  annotate(geom = "point", x = 0, y = fixef(sleep_model_slopes)[1],
+           shape = 22, fill = "white", size = 2.5) +
+  scale_x_continuous(breaks = c(0, 3, 6, 9)) +
+  labs(x = "Días", y = "Tiempo de reacción (ms)") +
+  theme_tut
+
+# Las desviaciones típicas que estima el modelo: son los números que se
+# escriben bajo cada histograma
+vc_model <- as.data.frame(VarCorr(sleep_model_slopes))
+sd_model_intercepts <- vc_model$sdcor[vc_model$grp == "Subject" &
+                                        vc_model$var1 == "(Intercept)" &
+                                        is.na(vc_model$var2)]
+sd_model_slopes <- vc_model$sdcor[vc_model$grp == "Subject" &
+                                    vc_model$var1 == "Days" &
+                                    is.na(vc_model$var2)]
+sd_model_residual <- vc_model$sdcor[vc_model$grp == "Residual"]
+
+# Un histograma por término estimado. En rojo, el símbolo de lo que se
+# dibuja (epsilon, u_j, v_j); debajo, su N y la desviación típica que estima
+# el modelo (sigma o tau). La campana y el segmento rojo se dibujan con ese
+# mismo valor del modelo: una normal centrada en cero.
+plot_histogram <- function(x, label, symbol, sd_symbol, sd_model) {
+  base <- ggplot(data = tibble(x = x), mapping = aes(x = x)) +
+    geom_histogram(bins = 12, fill = "grey70", colour = "white")
+  # Altura de la barra más alta, para escalar el segmento de la desviación
+  # típica (de 0 a 1 DT), pegado al eje, bajo las barras
+  bars <- ggplot_build(base)$data[[1]]
+  top <- max(bars$count)
+  # Campana normal centrada en cero con la DT del modelo, a escala de las
+  # barras; llega al menos hasta 2.5 DT a cada lado
+  bin_width <- bars$xmax[1] - bars$xmin[1]
+  limit <- max(abs(x), 2.5 * sd_model)
+  curve <- tibble(x_grid = seq(-limit, limit, length.out = 200)) |>
+    mutate(y_grid = dnorm(x_grid, mean = 0, sd = sd_model) *
+             length(x) * bin_width)
+  # El número del modelo, con un decimal y coma decimal
+  sd_text <- sub(".", ",", sprintf("%.1f", sd_model), fixed = TRUE)
+  base +
+    geom_line(data = curve, mapping = aes(x = x_grid, y = y_grid),
+              colour = "firebrick", linewidth = 0.35) +
+    annotate(geom = "segment", x = 0, xend = sd_model,
+             y = 0.02 * top, yend = 0.02 * top, colour = "firebrick",
+             linewidth = 1.3) +
+    annotate(geom = "text", x = sd_model / 2, y = 0.04 * top,
+             label = sd_symbol, parse = TRUE, vjust = 0, size = 4,
+             colour = "firebrick") +
+    annotate(geom = "text", x = -Inf, y = Inf, label = symbol, parse = TRUE,
+             hjust = -0.3, vjust = 1.2, size = 4.5, colour = "firebrick") +
+    labs(x = label, y = NULL,
+         caption = bquote(atop("N = " * .(length(x)),
+                               .(str2lang(sd_symbol)) == .(sd_text)))) +
+    theme_tut +
+    theme(axis.text = element_blank(), axis.ticks = element_blank(),
+          axis.line.y = element_blank(),
+          axis.title.x = element_text(size = 8, face = "bold"),
+          plot.caption = element_text(hjust = 0.5, size = 9,
+                                      colour = "grey30"))
+}
+h_residuals <- plot_histogram(
+  x = residuals(sleep_model_slopes), label = "Residuos",
+  symbol = "epsilon", sd_symbol = "sigma", sd_model = sd_model_residual
+)
+h_intercepts <- plot_histogram(
+  x = ranef(sleep_model_slopes)$Subject[, "(Intercept)"],
+  label = "Desviaciones\nintercepto", symbol = "u[j]",
+  sd_symbol = "tau[alpha]", sd_model = sd_model_intercepts
+)
+h_slopes <- plot_histogram(
+  x = ranef(sleep_model_slopes)$Subject[, "Days"],
+  label = "Desviaciones\npendiente", symbol = "v[j]",
+  sd_symbol = "tau[beta]", sd_model = sd_model_slopes
+)
+layout_design <- "
+AAAAAA
+AAAAAA
+BBCCDD
+"
+p_lines + h_residuals + h_intercepts + h_slopes +
+  plot_layout(design = layout_design)
+```
+
+::::: {.column-margin}
+::: {data-figure-top="0.03"}
+Arriba, la línea negra son los efectos fijos y las grises, las rectas de los dieciocho participantes.
+:::
+
+::: {data-figure-top="0.62"}
+Abajo, lo que el modelo estima de la parte aleatoria. No estima un parámetro por participante. Estima la desviación típica de los residuos, la de las desviaciones de los interceptos y la de las desviaciones de las pendientes. Los números de debajo son esas tres estimaciones.
+:::
+:::::
+
+## La salida de `lme4`
+
+```{r}
+#| label: review-slopes
+
+sleep_model_slopes <- lmer(Reaction ~ 1 + Days +
+                             (1 + Days | Subject),
+                           data = sleep)
+
+summary(sleep_model_slopes)
+```
+
+::::: {.column-margin}
+::: {data-output-line="fit by REML"}
+`REML = TRUE` es el valor por defecto de `lmer()`. Se usa para interpretar un modelo: estima mejor las varianzas de los efectos aleatorios.
+:::
+
+::: {data-output-line="Random effects:" data-output-columns="Std.Dev."}
+**Efectos aleatorios** (*Random effects*). Tres parámetros para los participantes: la desviación típica de los interceptos (24,7 ms), la de las pendientes (5,9 ms por día) y la correlación entre interceptos y pendientes (0,07). Lo que queda sin explicar es el residuo, 25,6 ms.
+:::
+
+::: {data-output-line="Fixed effects:"}
+**Efectos fijos** (*Fixed effects*). El tiempo de reacción medio el día 0 es de 251 ms y sube 10,5 ms por día.
+:::
+:::::
+
+# El p-valor de un efecto fijo
+
+El test de razón de verosimilitudes compara dos modelos: uno sin el efecto y otro con él.
+
+::: {.callout-important}
+## La regla
+
+Para contrastar un efecto fijo, los dos modelos llevan **la misma estructura aleatoria**. Solo se diferencian en el efecto fijo que se contrasta.
+:::
+
+El modelo nulo no lleva los días como efecto fijo. El completo sí. Los dos llevan `(1 + Days | Subject)` y los dos se ajustan con `REML = FALSE`.
+
+```{r}
+#| label: review-lrt-fixed
+
+null_ml <- lmer(Reaction ~ 1 +
+                  (1 + Days | Subject),
+                data = sleep, REML = FALSE)
+
+slopes_ml <- lmer(Reaction ~ 1 + Days +
+                    (1 + Days | Subject),
+                  data = sleep, REML = FALSE)
+
+# Likelihood Ratio Test (LRT)
+anova(null_ml, slopes_ml)
+```
+
+::::: {.column-margin}
+::: {data-code-line="REML"}
+`REML = FALSE` ajusta con máxima verosimilitud (ML). Se usa para comparar con `anova()` dos modelos que se diferencian en los efectos fijos.
+:::
+
+::: {data-output-line="npar"}
+**Cómo leerlo.** `npar` es el número de parámetros de cada modelo: 5 y 6. La diferencia es 1 (`Df`): el efecto fijo de los días.
+:::
+
+::: {data-output-line="23.537"}
+El efecto de los días es significativo: χ²(1) = 23,54, *p* < .001.
+
+Si los dos modelos se diferenciaran también en la parte aleatoria, el test mezclaría las dos cosas y no se sabría a qué se debe la diferencia.
+:::
+:::::
+
+## Con `afex::mixed()`
+
+`mixed()` hace por dentro la comparación de modelos. Ajusta el modelo completo y un modelo sin cada efecto fijo, con la misma estructura aleatoria, y los compara. Con `method = "LRT"` es el mismo test de razón de verosimilitudes de arriba.
+
+```{r}
+#| label: review-afex
+
+sleep_afex <- afex::mixed(Reaction ~ 1 + Days +
+                            (1 + Days | Subject),
+                          data = sleep, method = "LRT")
+
+sleep_afex$anova_table
+```
+
+::::: {.column-margin}
+::: {data-output-line="23.537"}
+El mismo resultado que con `anova()`: χ²(1) = 23,54, *p* < .001.
+:::
+:::::
+
+## Con `lmerTest`
+
+El paquete `lmerTest` da un p-valor para cada efecto fijo en el propio `summary()`. No hace falta ajustar dos modelos: el modelo se ajusta con su versión de `lmer()`.
+
+```{r}
+#| label: review-lmertest
+
+sleep_lmertest <- lmerTest::lmer(Reaction ~ 1 + Days +
+                                   (1 + Days | Subject),
+                                 data = sleep)
+
+summary(sleep_lmertest)
+```
+
+::::: {.column-margin}
+::: {data-output-line="Fixed effects:"}
+La tabla de efectos fijos tiene dos columnas nuevas: los grados de libertad (`df`), calculados con el método de Satterthwaite, y el p-valor (`Pr(>|t|)`).
+:::
+
+::: {data-output-line="10.467"}
+El efecto de los días: *t*(17) = 6,77, *p* < .001.
+:::
+:::::
+
+# Los supuestos del modelo
+
+Antes de redactar los resultados se comprueban los supuestos. Son los mismos del modelo lineal, comprobados igual. `check_model()` los enseña todos de una vez y, para un modelo mixto, añade un panel con la normalidad de los efectos aleatorios.
+
+```{r}
+#| label: review-check-model
+#| fig-width: 10
+#| fig-height: 11
+
+performance::check_model(sleep_model_slopes)
+```
+
+::: {.column-margin}
+Linealidad y homogeneidad de la varianza: las líneas de referencia son casi planas.
+
+Normalidad de los residuos: los puntos siguen la línea, salvo unas pocas observaciones con residuos muy grandes (como la 8, la 57 y la 60).
+
+Normalidad de los efectos aleatorios: los interceptos y las pendientes de los participantes siguen la línea.
+:::
+
+# Cómo redactarlo
+
+El texto tiene que permitir reproducir el análisis: los efectos fijos y los aleatorios, si hay interceptos o pendientes variables, cómo se obtuvo el p-valor, que se comprobaron los supuestos, y las versiones de R y de `lme4`. Así se redactaría en inglés:
+
+```{r}
+#| label: review-writeup-numbers
+#| include: false
+
+# Los números del párrafo, sacados de los modelos para no copiarlos a mano
+lrt <- anova(null_ml, slopes_ml)
+days_row <- coef(summary(sleep_model_slopes))["Days", ]
+n_subjects <- ngrps(slopes_ml)[["Subject"]]
+p_text <- if (lrt$`Pr(>Chisq)`[2] < 0.001) "< .001" else
+  paste("=", sub("^0", "", sprintf("%.3f", lrt$`Pr(>Chisq)`[2])))
+```
+
+> We analysed reaction time (ms) with a linear mixed-effects model in R (version `r paste(R.version$major, R.version$minor, sep = ".")`; R Core Team, `r R.version$year`) using the lme4 package (version `r packageVersion("lme4")`; Bates et al., 2015). The data comprised `r nobs(slopes_ml)` observations from `r n_subjects` participants. Days of sleep deprivation (0 to 9) was entered as a fixed effect, with by-participant random intercepts and by-participant random slopes for days. Visual inspection of residual plots revealed no obvious departures from linearity, homoscedasticity or normality, apart from a few observations with large residuals. The effect of days was tested with a likelihood-ratio test between models fitted by maximum likelihood, comparing the full model with a model without days and with the same random-effects structure; the estimate and its standard error come from the model fitted by restricted maximum likelihood (REML). Reaction time increased by `r sprintf("%.1f", days_row[["Estimate"]])` ms per day of sleep deprivation (*SE* = `r sprintf("%.1f", days_row[["Std. Error"]])`), χ²(`r lrt$Df[2]`) = `r sprintf("%.2f", lrt$Chisq[2])`, *p* `r p_text`.
+
+# El modelo generativo
+
+El modelo con los números de la salida de `lme4`:
+
+```{r}
+#| label: review-generative-numbers
+#| include: false
+
+# Los parámetros estimados, sacados de sleep_model_slopes (el modelo del
+# summary() de arriba) para no copiarlos a mano
+fixed <- fixef(sleep_model_slopes)
+vc <- as.data.frame(VarCorr(sleep_model_slopes))
+sd_intercepts <- vc$sdcor[vc$grp == "Subject" & vc$var1 == "(Intercept)" &
+                            is.na(vc$var2)]
+sd_slopes <- vc$sdcor[vc$grp == "Subject" & vc$var1 == "Days" &
+                        is.na(vc$var2)]
+cor_intercept_slope <- vc$sdcor[vc$grp == "Subject" & !is.na(vc$var2)]
+sd_residual <- vc$sdcor[vc$grp == "Residual"]
+
+# Un número con coma decimal, escrito para una fórmula ({,} evita el espacio
+# que LaTeX pone después de una coma)
+num <- function(value, digits) {
+  sub(".", "{,}", sprintf(paste0("%.", digits, "f"), value), fixed = TRUE)
+}
+```
+
+$$
+\color{#003153}{\boldsymbol{\begin{aligned}
+&y = {\color{firebrick}`r num(fixed[["(Intercept)"]], 1)`} + u_j + ({\color{firebrick}`r num(fixed[["Days"]], 1)`} + v_j) \cdot \textbf{días} + \varepsilon \\[0.9em]
+&u_j \sim N(0, {\color{firebrick}`r num(sd_intercepts, 1)`^2}) \\
+&v_j \sim N(0, {\color{firebrick}`r num(sd_slopes, 1)`^2}) \\
+&\textbf{cor}(u_j, v_j) = {\color{firebrick}`r num(cor_intercept_slope, 2)`} \\
+&\varepsilon \sim N(0, {\color{firebrick}`r num(sd_residual, 1)`^2})
+\end{aligned}}}
+$$
+
+::: {.column-margin}
+Los números salen de `summary(sleep_model_slopes)`. $\alpha$ y $\beta$ están en *Fixed effects*. $\tau_\alpha$, $\tau_\beta$ y $\sigma$ son las desviaciones típicas de *Random effects*, y $\rho$ es la columna *Corr*.
+:::
+
+Escribir el modelo como ecuación sirve para dos cosas. Deja claro qué estamos haciendo: qué supone el modelo y qué parámetros estima. Y permite generar datos nuevos: basta con dar valores a los parámetros y seguir la ecuación.
+
+## Extra: Generar datos nuevos
+
+Se sigue la ecuación paso a paso, con los números del modelo. Primero se sacan las desviaciones de cada participante, $u_j$ y $v_j$. Después, cada medida es la ecuación con su residuo, $\varepsilon$.
+
+```{r}
+#| label: review-simulate
+
+set.seed(42)  # para que salgan siempre los mismos números
+
+# Los parámetros, con los números de la salida
+alpha     <- 251.4  # intercepto
+beta      <- 10.5   # pendiente de los días
+tau_alpha <- 24.7   # desviación típica de los interceptos
+tau_beta  <- 5.9    # desviación típica de las pendientes
+sigma     <- 25.6   # desviación típica del residuo
+
+# 1. Los participantes: cada uno con su desviación del intercepto (u) y de
+#    la pendiente (v), sacadas de una normal centrada en cero
+n_subjects <- 18
+subjects <- tibble(Subject = 1:n_subjects,
+                   u = rnorm(n = n_subjects, mean = 0, sd = tau_alpha),
+                   v = rnorm(n = n_subjects, mean = 0, sd = tau_beta))
+
+# 2. Los datos: diez días por participante (expand_grid() hace todas las
+#    combinaciones de participante y día). Cada medida es la ecuación del
+#    modelo, con un residuo distinto en cada una
+sleep_new <- expand_grid(Subject = 1:n_subjects, Days = 0:9) |>
+  left_join(subjects, by = join_by(Subject)) |>
+  mutate(epsilon = rnorm(n = n(), mean = 0, sd = sigma),
+         Reaction = alpha + u + (beta + v) * Days + epsilon)
+
+print(sleep_new)
+```
+
+::: {.column-margin}
+Cada fila es una medida generada. `u` y `v` se repiten en las diez filas de un participante: son suyos. `epsilon` cambia en cada fila.
+
+La correlación entre $u_j$ y $v_j$ es casi cero (0,07). Para simplificar, aquí se generan por separado.
+:::
+
+Los datos generados, un panel por participante:
+
+```{r}
+#| label: review-simulate-figure
+#| echo: false
+#| fig-width: 8
+#| fig-height: 5.6
+
+# Los datos generados, con el mismo aspecto que los reales: línea continua,
+# los efectos fijos; discontinua, la recta de cada participante generado
+ggplot(data = sleep_new, mapping = aes(x = Days, y = Reaction)) +
+  geom_abline(intercept = alpha, slope = beta, linewidth = 0.9) +
+  geom_abline(data = subjects,
+              mapping = aes(intercept = alpha + u, slope = beta + v),
+              linewidth = 0.7, colour = "grey30", linetype = "dashed") +
+  geom_point(size = 1.3, colour = "grey45") +
+  facet_wrap(facets = vars(Subject), nrow = 3,
+             labeller = as_labeller(\(id) paste("Sujeto", id))) +
+  scale_x_continuous(breaks = c(0, 3, 6, 9)) +
+  labs(x = "Días de privación de sueño",
+       y = "Tiempo de reacción (ms)") +
+  theme_tut +
+  theme(strip.background = element_blank(),
+        strip.text = element_text(face = "bold"))
+```
+
+::: {.column-margin}
+Estos dieciocho participantes no existen: los ha fabricado el modelo. Se parecen a los reales porque salen de los mismos parámetros.
+
+Generar datos así es la base del análisis de potencia del Día 4.
+:::
+
+# Referencias
+
+Bates, D., Mächler, M., Bolker, B., y Walker, S. (2015). Fitting linear mixed-effects models using lme4. *Journal of Statistical Software, 67*(1), 1-48. <https://doi.org/10.18637/jss.v067.i01>
+
+Belenky, G., Wesensten, N. J., Thorne, D. R., Thomas, M. L., Sing, H. C., Redmond, D. P., Russo, M. B., y Balkin, T. J. (2003). Patterns of performance degradation and restoration during sleep restriction and subsequent recovery: A sleep dose-response study. *Journal of Sleep Research, 12*(1), 1-12. <https://doi.org/10.1046/j.1365-2869.2003.00337.x>
+
+Kuznetsova, A., Brockhoff, P. B., y Christensen, R. H. B. (2017). lmerTest package: Tests in linear mixed effects models. *Journal of Statistical Software, 82*(13), 1-26. <https://doi.org/10.18637/jss.v082.i13>
+
+R Core Team. (2026). *R: A language and environment for statistical computing*. R Foundation for Statistical Computing. <https://www.R-project.org/>
+
+Singmann, H., Bolker, B., Westfall, J., Aust, F., y Ben-Shachar, M. S. (2025). *afex: Analysis of factorial experiments* (versión 1.5-1) [Paquete de R]. <https://CRAN.R-project.org/package=afex>
+
+# Session information
+
+```{r}
+#| label: session-info
+#| code-fold: true
+
+sessionInfo()
+```
+
+```{=html}
+<script>
+// Notas al margen a la altura de la salida que explican.
+// - Por defecto, una nota que va después de un bloque con salida de texto
+//   se coloca a la altura de la primera línea de esa salida (no del código).
+// - Una nota con el atributo data-output-line="texto" se coloca a la altura
+//   de la línea de la salida que contiene ese texto.
+// - Una nota con el atributo data-code-line="texto" se coloca a la altura de
+//   la línea del código que contiene ese texto.
+// - Una nota con el atributo data-figure-top="0.62" se coloca a esa altura
+//   de la figura anterior (0 = arriba del todo, 1 = abajo del todo).
+// - Una nota con el atributo data-math-row="2" se coloca a la altura de la
+//   fila 2 de la ecuación anterior.
+// Si no hay salida o no encuentra la línea, la nota se queda donde la pone
+// Quarto.
+// La nota se baja con padding-top y no con margin-top: Quarto recoloca las
+// notas al margen por su cuenta y borra el margin-top que encuentra.
+(function () {
+  function textTop(code, text) {
+    var walker = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
+    var node;
+    while ((node = walker.nextNode())) {
+      var start = text === null ? node.nodeValue.search(/\S/) :
+        node.nodeValue.indexOf(text);
+      if (start >= 0) {
+        var range = document.createRange();
+        range.setStart(node, start);
+        range.setEnd(node, start + 1);
+        return range.getBoundingClientRect().top;
+      }
+    }
+    return null;
+  }
+  function moveDown(element, top) {
+    if (top === null) { return; }
+    var delta = top - element.getBoundingClientRect().top;
+    if (delta > 0) { element.style.paddingTop = delta + "px"; }
+  }
+  function alignMarginNotes() {
+    var containers = document.querySelectorAll(".column-margin.column-container");
+    containers.forEach(function (container) {
+      var cell = container.previousElementSibling;
+      var onMath = container.querySelectorAll("[data-math-row]");
+      if (cell && onMath.length) {
+        var rows = cell.querySelectorAll("mjx-mtr");
+        onMath.forEach(function (note) { note.style.paddingTop = "0px"; });
+        onMath.forEach(function (note) {
+          var row = rows[parseInt(note.getAttribute("data-math-row"), 10) - 1];
+          if (row) { moveDown(note, row.getBoundingClientRect().top); }
+        });
+        return;
+      }
+      if (!cell || !cell.classList.contains("cell")) { return; }
+      var onFigure = container.querySelectorAll("[data-figure-top]");
+      var image = cell.querySelector(".cell-output-display img");
+      if (onFigure.length && image) {
+        onFigure.forEach(function (note) { note.style.paddingTop = "0px"; });
+        onFigure.forEach(function (note) {
+          var box = image.getBoundingClientRect();
+          var share = parseFloat(note.getAttribute("data-figure-top"));
+          moveDown(note, box.top + share * box.height);
+        });
+        return;
+      }
+      var code = cell.querySelector(".cell-output-stdout pre code");
+      if (!code) { return; }
+      var anchored = container.querySelectorAll(
+        "[data-output-line], [data-code-line]"
+      );
+      var source = cell.querySelector("div.sourceCode pre code");
+      var first = container.firstElementChild;
+      if (first) { first.style.paddingTop = "0px"; }
+      anchored.forEach(function (note) { note.style.paddingTop = "0px"; });
+      if (anchored.length) {
+        anchored.forEach(function (note) {
+          if (note.hasAttribute("data-code-line") && source) {
+            moveDown(note, textTop(source, note.getAttribute("data-code-line")));
+          } else {
+            moveDown(note, textTop(code, note.getAttribute("data-output-line")));
+          }
+        });
+      } else if (first) {
+        moveDown(first, textTop(code, null));
+      }
+    });
+  }
+  window.addEventListener("load", alignMarginNotes);
+  window.addEventListener("resize", alignMarginNotes);
+  if (window.ResizeObserver) {
+    new ResizeObserver(alignMarginNotes).observe(document.body);
+  }
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(alignMarginNotes);
+  }
+  // las ecuaciones se dibujan un poco después de cargar la página
+  [500, 1500, 3000].forEach(function (wait) {
+    window.setTimeout(alignMarginNotes, wait);
+  });
+})();
+</script>
+```
+
+```{=html}
+<style>
+/* Modo presentación: lo que todavía no se ha revelado queda en fantasma */
+.pm-step { transition: opacity 0.25s ease; }
+.pm-ghost { opacity: 0.21; }
+/* la parte de la salida, del código o de la ecuación de la que habla la nota
+   que se acaba de revelar */
+.pm-hl { background-color: #fff1b8; color: #b22222; }
+mjx-mtr.pm-hl { color: inherit; }
+#pm-badge {
+  position: fixed; right: 14px; bottom: 12px; z-index: 2000;
+  font-size: 0.75rem; color: #666666; background: rgba(255, 255, 255, 0.9);
+  border: 1px solid #dddddd; border-radius: 4px; padding: 3px 9px;
+}
+</style>
+<script>
+// Modo presentación. Tecla P: activar o salir. Con el modo activo, todo lo
+// que queda por debajo se ve en fantasma (21 %) y cada pulsación de la
+// flecha derecha (o la barra espaciadora) revela el paso siguiente; la
+// flecha izquierda vuelve atrás. Un paso es un párrafo, un punto de una
+// lista, un bloque de código, su salida o una figura. Los títulos aparecen
+// con el primer paso de su sección.
+// Las notas al margen: una nota sin ancla aparece con lo que explica. Una
+// nota anclada (a una línea de la salida, a una fila de una ecuación o a una
+// altura de una figura) es un paso propio y, al aparecer, se resalta la
+// parte de la que habla. Una nota anclada a una línea del código aparece con
+// el código, con esa línea resaltada.
+// Si la nota lleva además data-output-columns="texto", de la salida solo se
+// resaltan las columnas de la tabla, desde la que empieza por ese texto
+// hasta la última (por ejemplo, las desviaciones típicas y la correlación).
+// Sin activar, el documento se ve entero.
+(function () {
+  var steps = [];       // cada paso: los elementos que se revelan juntos
+  var pending = [];     // títulos que esperan al paso siguiente
+  var index = 0;        // cuántos pasos están revelados
+  var codeStep = null;  // el paso del último bloque de código
+  var active = false;
+  var badge = null;
+  var ANCHORS = "[data-output-line], [data-code-line], [data-figure-top], " +
+    "[data-math-row]";
+
+  function addStep(element) {
+    var group = pending.concat([element]);
+    pending = [];
+    group.forEach(function (el) { el.classList.add("pm-step"); });
+    steps.push(group);
+  }
+  function visit(el) {
+    var tag = el.tagName;
+    if (tag === "SCRIPT" || tag === "STYLE" || el.id === "title-block-header") {
+      return;
+    }
+    if (tag === "SECTION") {
+      Array.prototype.forEach.call(el.children, visit);
+    } else if (/^H[1-6]$/.test(tag)) {
+      pending.push(el);
+    } else if (el.classList.contains("cell")) {
+      // el código y cada salida, por separado
+      Array.prototype.forEach.call(el.children, function (child) {
+        addStep(child);
+        if (child.querySelector("pre.sourceCode")) {
+          codeStep = steps.length - 1;
+        }
+      });
+    } else if (tag === "UL" || tag === "OL") {
+      Array.prototype.forEach.call(el.children, addStep);
+    } else if (el.classList.contains("column-margin")) {
+      if (!steps.length || pending.length) {
+        addStep(el);
+        return;
+      }
+      var anchored = el.querySelectorAll(ANCHORS);
+      if (!anchored.length) {
+        // nota sin ancla: aparece con lo que explica
+        el.classList.add("pm-step");
+        steps[steps.length - 1].push(el);
+        return;
+      }
+      Array.prototype.forEach.call(anchored, function (note) {
+        note.classList.add("pm-step");
+        if (note.hasAttribute("data-code-line") && codeStep !== null) {
+          steps[codeStep].push(note);
+        } else {
+          steps.push([note]);
+        }
+      });
+    } else {
+      addStep(el);
+    }
+  }
+  function collect() {
+    var root = document.getElementById("quarto-document-content");
+    if (!root) { return; }
+    Array.prototype.forEach.call(root.children, visit);
+    if (pending.length) { addStep(pending.pop()); }
+  }
+
+  // ---- que resaltar con cada nota anclada ---------------------------------
+  function annotated(note) {
+    var container = note.closest(".column-container");
+    return container ? container.previousElementSibling : null;
+  }
+  function outputLines(note) {
+    var cell = annotated(note);
+    var code = cell ? cell.querySelector(".cell-output-stdout pre code") : null;
+    if (!code) { return []; }
+    if (!code.getAttribute("data-pm-lines")) {
+      // una vez: cada línea de la salida en su propio span
+      var lines = code.textContent.split("\n");
+      code.textContent = "";
+      lines.forEach(function (line, i) {
+        var span = document.createElement("span");
+        span.className = "pm-line";
+        span.textContent = line;
+        code.appendChild(span);
+        if (i < lines.length - 1) {
+          code.appendChild(document.createTextNode("\n"));
+        }
+      });
+      code.setAttribute("data-pm-lines", "1");
+    }
+    var spans = code.querySelectorAll(".pm-line");
+    var text = note.getAttribute("data-output-line");
+    var start = -1;
+    for (var i = 0; i < spans.length; i += 1) {
+      if (spans[i].textContent.indexOf(text) >= 0) { start = i; break; }
+    }
+    if (start < 0) { return []; }
+    // la línea y las que siguen, hasta una línea en blanco o una de guiones
+    var found = [spans[start]];
+    for (var j = start + 1; j < spans.length; j += 1) {
+      var line = spans[j].textContent;
+      if (line.trim() === "" || line.indexOf("---") === 0) { break; }
+      found.push(spans[j]);
+    }
+    var column = note.getAttribute("data-output-columns");
+    return column ? columnParts(found, column) : found;
+  }
+  // Solo unas columnas de la tabla: desde la columna cuya cabecera empieza
+  // por ese texto hasta el final de la cabecera. Las filas de la tabla son
+  // las líneas que siguen a la cabecera y empiezan por un espacio (así las
+  // escribe lme4). La primera que no empieza por un espacio ya no es tabla.
+  function columnParts(lines, text) {
+    var header = -1;
+    var from = -1;
+    for (var i = 0; i < lines.length && header < 0; i += 1) {
+      from = lines[i].textContent.indexOf(text);
+      if (from >= 0) { header = i; }
+    }
+    if (header < 0) { return lines; }
+    var to = lines[header].textContent.length;
+    var parts = [];
+    for (var j = header; j < lines.length; j += 1) {
+      if (j > header && lines[j].textContent.charAt(0) !== " ") { break; }
+      parts.push(linePart(lines[j], from, to));
+    }
+    return parts;
+  }
+  // el trozo de una línea entre dos posiciones, en su propio span (una vez)
+  function linePart(line, from, to) {
+    var part = line.querySelector(".pm-part");
+    if (part) { return part; }
+    var content = line.textContent;
+    part = document.createElement("span");
+    part.className = "pm-part";
+    part.textContent = content.slice(from, to);
+    line.textContent = "";
+    line.appendChild(document.createTextNode(content.slice(0, from)));
+    line.appendChild(part);
+    line.appendChild(document.createTextNode(content.slice(to)));
+    return part;
+  }
+  function codeLine(note) {
+    var cell = annotated(note);
+    var source = cell ? cell.querySelector("div.sourceCode pre code") : null;
+    if (!source) { return []; }
+    var text = note.getAttribute("data-code-line");
+    var walker = document.createTreeWalker(source, NodeFilter.SHOW_TEXT);
+    var node;
+    while ((node = walker.nextNode())) {
+      if (node.nodeValue.indexOf(text) >= 0) {
+        var line = node.parentElement.closest("span[id^='cb']");
+        return line ? [line] : [];
+      }
+    }
+    return [];
+  }
+  function mathRow(note) {
+    var block = annotated(note);
+    var rows = block ? block.querySelectorAll("mjx-mtr") : [];
+    var row = rows[parseInt(note.getAttribute("data-math-row"), 10) - 1];
+    return row ? [row] : [];
+  }
+  function highlight() {
+    Array.prototype.forEach.call(
+      document.querySelectorAll(".pm-hl"),
+      function (el) { el.classList.remove("pm-hl"); }
+    );
+    if (!active || index === 0) { return; }
+    steps[index - 1].forEach(function (el) {
+      var targets = [];
+      if (el.hasAttribute("data-output-line")) {
+        targets = outputLines(el);
+      } else if (el.hasAttribute("data-code-line")) {
+        targets = codeLine(el);
+      } else if (el.hasAttribute("data-math-row")) {
+        targets = mathRow(el);
+      }
+      targets.forEach(function (target) { target.classList.add("pm-hl"); });
+    });
+  }
+
+  function render() {
+    steps.forEach(function (group, i) {
+      group.forEach(function (el) {
+        el.classList.toggle("pm-ghost", active && i >= index);
+      });
+    });
+    highlight();
+    if (badge) { badge.style.display = active ? "block" : "none"; }
+  }
+  function bringIntoView(group) {
+    var box = group[group.length - 1].getBoundingClientRect();
+    var top = group[0].getBoundingClientRect().top;
+    if (box.bottom > window.innerHeight * 0.85 || top < 70) {
+      window.scrollTo({
+        top: window.scrollY + top - window.innerHeight * 0.25,
+        behavior: "smooth"
+      });
+    }
+  }
+  function start() {
+    // lo que ya queda por encima de la ventana se da por revelado
+    index = 0;
+    while (index < steps.length &&
+           steps[index][0].getBoundingClientRect().top < 100) {
+      index += 1;
+    }
+    active = true;
+    render();
+  }
+  function move(delta) {
+    var next = Math.max(0, Math.min(steps.length, index + delta));
+    if (next === index) { return; }
+    index = next;
+    render();
+    if (index > 0) { bringIntoView(steps[index - 1]); }
+  }
+  document.addEventListener("keydown", function (event) {
+    var target = event.target;
+    if (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) { return; }
+    if (event.metaKey || event.ctrlKey || event.altKey) { return; }
+    if (event.key === "p" || event.key === "P") {
+      if (active) { active = false; render(); } else { start(); }
+      return;
+    }
+    if (!active) { return; }
+    if (event.key === "ArrowRight" || event.key === " " ||
+        event.key === "PageDown") {
+      event.preventDefault();
+      move(1);
+    } else if (event.key === "ArrowLeft" || event.key === "PageUp") {
+      event.preventDefault();
+      move(-1);
+    } else if (event.key === "Escape") {
+      active = false;
+      render();
+    } else if (event.key === "F5" || event.key === "b" || event.key === ".") {
+      // botones de un mando de presentación (iniciar, pantalla en negro):
+      // con el modo activo no hacen nada, para no recargar la página
+      event.preventDefault();
+    }
+  });
+  window.addEventListener("load", function () {
+    collect();
+    badge = document.createElement("div");
+    badge.id = "pm-badge";
+    badge.textContent = "Modo presentación: → avanzar, ← volver, P salir";
+    badge.style.display = "none";
+    document.body.appendChild(badge);
+  });
+})();
+</script>
+```

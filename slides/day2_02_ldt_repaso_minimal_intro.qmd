@@ -1,0 +1,510 @@
+---
+title: "2.2 · Repaso con la tarea de decisión léxica"
+subtitle: "Antes del ejercicio"
+abstract: |
+  Un recordatorio de la tarea de decisión léxica del Día 1 antes de volver a analizarla: la tarea y un ensayo, los estímulos, los datos limpios, por qué el diseño es cruzado, el análisis clásico con dos t-test (por participantes y por palabras) el ejercicio con un modelo mixto, en seis pasos, y lo que permite el modelo mixto.
+author: "Filip Andras — CIMCYC, Universidad de Granada"
+date: today
+date-format: "D MMMM YYYY"
+lang: es
+format:
+  html:
+    theme: cosmo
+    toc: true
+    toc-location: left
+    toc-depth: 3
+    embed-resources: true
+    code-fold: false     # tutorial: el código se muestra siempre
+    code-tools: true
+    fig-format: retina   # 2x para pantallas HiDPI; cada figura se muestra a su tamaño de diseño
+    grid:
+      body-width: 780px     # ~85 caracteres de prosa; 80 de código sin partir
+      sidebar-width: 220px
+      margin-width: 400px   # figuras al margen (Tufte)
+    include-in-header:
+      - text: |
+          <style>
+          /* no horizontal scrollbar on wide console output (required) */
+          pre { white-space: pre-wrap; word-wrap: break-word; }
+          /* rendered output (results/console): grey left edge. Code chunks left unstyled. */
+          div.cell-output, div.cell-output-stdout {
+            border-left: 4px solid #bdbdbd;
+            border-radius: 4px;
+            background-color: #fcfcfc;
+            padding-left: 0.6em;
+            margin-top: 0.3em;
+          }
+          /* figures: no box (Tufte-like margin figures) */
+          div.cell-output-display { border-left: none; background-color: transparent; padding-left: 0; }
+          /* margin notes: space between paragraphs (Quarto removes it by default) */
+          .column-margin.column-container p { margin-bottom: 0.7em; }
+          .column-margin.column-container p:last-child { margin-bottom: 0; }
+          /* comments inside code chunks: green */
+          code span.co { color: #2e7d32 !important; }
+          </style>
+execute:
+  echo: true
+  warning: false
+  message: false
+---
+
+```{r}
+#| label: setup
+#| include: false
+
+# install.packages(c("tidyverse", "here", "lme4"))
+library(tidyverse)
+library(here)  # rutas desde la raíz del proyecto
+library(lme4)  # el modelo mixto de la última sección
+
+options(scipen = 999, width = 80)  # emparejado con body-width: 780px
+
+# Estética común de las figuras ilustrativas (solo presentación)
+theme_tut <- theme_classic(base_size = 11) +
+  theme(plot.title = element_text(size = 11, face = "bold"),
+        plot.title.position = "plot")
+```
+
+# La tarea
+
+> La tarea de decisión léxica que hicisteis el Día 1. En cada ensayo aparece una cadena de letras y hay que decidir, lo más rápido posible, si es una palabra del español o no. Tecla M si es una palabra, tecla Z si es una pseudopalabra. Se mide el tiempo de respuesta.
+
+```{r}
+#| label: ldt-trial-figure
+#| echo: false
+#| fig-width: 7.5
+#| fig-height: 2.6
+
+# Esquema de un ensayo (solo presentación): fijación, estímulo y pantalla en
+# blanco, con las duraciones de la tarea
+trial_screens <- tibble(
+  x = c(1, 2.3, 3.6),
+  content = c("+", "mesa", ""),
+  label = c("Fijación\n600-900 ms",
+            "Palabra o pseudopalabra\nhasta la respuesta (máximo 2 s)",
+            "Pantalla en blanco\n500 ms")
+)
+ggplot(data = trial_screens) +
+  geom_tile(mapping = aes(x = x, y = 1), width = 0.9, height = 0.62,
+            fill = "white", colour = "grey25") +
+  geom_text(mapping = aes(x = x, y = 1, label = content), size = 5.5) +
+  geom_text(mapping = aes(x = x, y = 0.52, label = label), size = 3.2,
+            colour = "grey25", lineheight = 0.95) +
+  annotate(geom = "segment", x = c(1.5, 2.8), xend = c(1.8, 3.1),
+           y = 1, yend = 1, colour = "grey25",
+           arrow = arrow(length = unit(0.08, "inches"))) +
+  annotate(geom = "text", x = 2.3, y = 1.45, size = 3.4,
+           label = "M = palabra      Z = pseudopalabra") +
+  coord_cartesian(xlim = c(0.5, 4.1), ylim = c(0.38, 1.52)) +
+  theme_void()
+```
+
+# Los estímulos
+
+Cada participante ve 44 palabras y 44 pseudopalabras. La mitad de las palabras son de frecuencia alta y la otra mitad de frecuencia baja.
+
+| | Ejemplos |
+|---|---|
+| Palabras de frecuencia alta | mesa, nave, humo |
+| Palabras de frecuencia baja | loba, buzo, cavar |
+| Pseudopalabras | peler, sova, gavo |
+
+La pregunta: ¿se responde más despacio a las palabras de frecuencia baja?
+
+# Los datos
+
+Los datos limpios del Día 1. Una fila por ensayo: solo palabras, solo aciertos, sin anticipaciones ni tiempos extremos.
+
+```{r}
+#| label: ldt-data
+#| include: false
+
+# Los datos limpios del Día 1
+ldt <- read_csv(file = here("exercises", "data", "processed_data",
+                            "ldt_rt.csv"),
+                show_col_types = FALSE)
+
+# Los números del texto, sacados de los datos
+n_participants <- n_distinct(ldt$participante)
+n_words <- n_distinct(ldt$estimulo)
+n_trials <- nrow(ldt)
+```
+
+Son `r n_participants` participantes, `r n_words` palabras y `r n_trials` ensayos.
+
+# Un diseño cruzado
+
+Cada participante responde a todas las palabras, y cada palabra la ven todos los participantes. Hay dos fuentes de dependencia a la vez, la persona y la palabra.
+
+```{r}
+#| label: ldt-crossed-data
+#| echo: false
+#| fig-width: 8
+#| fig-height: 5.2
+
+# Una casilla por participante y palabra: gris si el ensayo está en los datos
+# limpios, en blanco si se quitó (error, anticipación o tiempo extremo)
+all_cells <- ldt |>
+  distinct(estimulo, frecuencia_palabra) |>
+  cross_join(distinct(ldt, participante)) |>
+  left_join(mutate(select(ldt, participante, estimulo), present = TRUE),
+            by = join_by(participante, estimulo)) |>
+  mutate(
+    present = if_else(is.na(present), "Ensayo quitado", "Ensayo válido"),
+    frequency_label = if_else(frecuencia_palabra == "alta",
+                              "Frecuencia alta", "Frecuencia baja"),
+    participante = fct_rev(factor(participante))
+  )
+
+ggplot(data = all_cells,
+       mapping = aes(x = estimulo, y = participante, fill = present)) +
+  geom_tile(colour = "white", linewidth = 0.4) +
+  scale_fill_manual(values = c("Ensayo válido" = "grey70",
+                               "Ensayo quitado" = "white")) +
+  scale_x_discrete(position = "top") +
+  facet_grid(cols = vars(frequency_label), scales = "free_x") +
+  labs(x = NULL, y = NULL, fill = NULL) +
+  theme_tut +
+  theme(axis.line = element_blank(), axis.ticks = element_blank(),
+        axis.text.x = element_text(angle = 90, hjust = 0, vjust = 0.5,
+                                   size = 8),
+        axis.text.y = element_text(size = 7),
+        strip.placement = "outside",
+        strip.background = element_blank(),
+        strip.text = element_text(face = "bold"),
+        legend.position = "bottom",
+        legend.key = element_rect(colour = "grey60"))
+```
+
+::: {.column-margin}
+Cada fila es un participante y cada columna, una palabra. Las casillas en blanco son los ensayos que se quitaron en el preprocesamiento.
+
+Cada participante tiene palabras de las dos frecuencias. Cada palabra tiene una sola frecuencia.
+
+En `lme4`, el diseño cruzado son dos términos, uno por cada fuente de dependencia:
+
+`(1 | participante) + (1 | estimulo)`
+:::
+
+::: {.callout-note title="Dos muestras, para generalizar"}
+Estos `r n_participants` participantes son una muestra de todas las personas que podrían hacer la tarea. Estas `r n_words` palabras son una muestra de todas las palabras que se podrían haber elegido.
+
+El modelo mixto cuantifica cuánto varían los participantes y cuánto varían las palabras. Así las conclusiones valen para otras personas y para otras palabras, no solo para estas.
+:::
+
+# El análisis clásico: promediar y un t-test
+
+Antes de los modelos mixtos, la solución era promediar. Con dos fuentes de dependencia hacen falta dos análisis: uno por participantes y otro por palabras.
+
+::: {.column-margin}
+En psicolingüística son los análisis F1 (por participantes) y F2 (por ítems).
+:::
+
+## Por participantes
+
+Se promedia el RT de cada participante en cada frecuencia. Cada participante tiene las dos frecuencias, así que el t-test es de medidas repetidas.
+
+```{r}
+#| label: ldt-ttest-participants
+
+# Una fila por participante, con su RT medio en cada frecuencia
+ldt_by_participant <- ldt |>
+  summarise(mean_rt = mean(RT), .by = c(participante, frecuencia_palabra)) |>
+  pivot_wider(names_from = frecuencia_palabra, values_from = mean_rt)
+
+print(ldt_by_participant)
+
+# t-test de medidas repetidas: baja menos alta
+t.test(x = ldt_by_participant$baja, y = ldt_by_participant$alta,
+       paired = TRUE)
+```
+
+```{r}
+#| label: ldt-ttest-participants-numbers
+#| include: false
+
+# Los números del texto, sacados del test (coma decimal)
+num <- function(value, digits) {
+  sub(".", ",", sprintf(paste0("%.", digits, "f"), value), fixed = TRUE)
+}
+test_participants <- t.test(x = ldt_by_participant$baja,
+                            y = ldt_by_participant$alta, paired = TRUE)
+```
+
+Los `r n_trials` ensayos se quedan en `r 2 * nrow(ldt_by_participant)` medias, dos por participante. Las palabras de frecuencia baja se responden `r num(test_participants$estimate, 0)` ms más despacio: *t*(`r test_participants$parameter`) = `r num(test_participants$statistic, 2)`, *p* < .001.
+
+Las palabras han desaparecido del análisis. Es como si todas las palabras de una frecuencia fueran iguales.
+
+## Por palabras
+
+Se promedia el RT de cada palabra. Cada palabra tiene una sola frecuencia, así que el t-test es de muestras independientes.
+
+```{r}
+#| label: ldt-ttest-words
+
+# Una fila por palabra, con su RT medio. El orden de los niveles (baja, alta)
+# hace que el t-test reste baja menos alta, como antes
+ldt_by_word <- ldt |>
+  summarise(mean_rt = mean(RT), .by = c(estimulo, frecuencia_palabra)) |>
+  mutate(frecuencia_palabra = factor(frecuencia_palabra,
+                                     levels = c("baja", "alta")))
+
+print(ldt_by_word)
+
+# t-test de muestras independientes (de Welch, el de R por defecto)
+t.test(mean_rt ~ frecuencia_palabra, data = ldt_by_word)
+```
+
+```{r}
+#| label: ldt-ttest-words-numbers
+#| include: false
+
+test_words <- t.test(mean_rt ~ frecuencia_palabra,
+                     data = ldt_by_word)
+
+difference_words <- test_words$estimate[[1]] - test_words$estimate[[2]]
+```
+
+Ahora quedan `r nrow(ldt_by_word)` medias, una por palabra. La diferencia es de `r num(difference_words, 0)` ms: *t*(`r num(test_words$parameter, 1)`) = `r num(test_words$statistic, 2)`, *p* < .001.
+
+Ahora han desaparecido los participantes.
+
+# El ejercicio: con un modelo mixto
+
+::: {style="background-color: #FFF6C2; padding: 0.8em 1em; border-radius: 4px;"}
+Un solo análisis, con todos los ensayos, que tiene en cuenta a la vez a los participantes y a las palabras.
+
+Ahora, vuestro turno. El documento `day2_02_ldt_repaso_minimal_student.qmd`, en `exercises/scripts/`. Repite con estos datos el repaso de `sleepstudy`:
+
+1. Codificar la frecuencia.
+2. Interceptos variables por participante y por palabra.
+3. Pendientes variables de la frecuencia por participante.
+4. Reducir los efectos aleatorios: quitar la correlación.
+5. El p-valor de la frecuencia.
+6. Comprobar supuestos.
+:::
+
+# Lo que permite el modelo mixto
+
+```{r}
+#| label: ldt-final-model
+#| include: false
+
+# El modelo al que llega el ejercicio, con REML = TRUE para interpretarlo
+ldt <- ldt |>
+  mutate(frecuencia_dev = if_else(frecuencia_palabra == "alta", -0.5, 0.5))
+
+ldt_final <- lmer(RT ~ 1 + frecuencia_dev +
+                    (1 + frecuencia_dev || participante) +
+                    (1 | estimulo),
+                  data = ldt)
+
+# Los números del texto y de la fórmula, sacados del modelo
+fixed <- fixef(ldt_final)
+vc <- as.data.frame(VarCorr(ldt_final))
+sd_participants <- vc$sdcor[startsWith(vc$grp, "participante") &
+                              vc$var1 == "(Intercept)"]
+sd_slopes <- vc$sdcor[startsWith(vc$grp, "participante") &
+                        vc$var1 == "frecuencia_dev"]
+sd_words <- vc$sdcor[vc$grp == "estimulo"]
+sd_residual <- vc$sdcor[vc$grp == "Residual"]
+stopifnot(length(sd_participants) == 1, length(sd_slopes) == 1,
+          length(sd_words) == 1, length(sd_residual) == 1)
+whole <- function(value) sprintf("%.0f", value)
+```
+
+Después del ejercicio. El modelo final:
+
+`RT ~ 1 + frecuencia_dev + (1 + frecuencia_dev || participante) + (1 | estimulo)`
+
+**Cuantificar cuánto se alejan los participantes y las palabras.** Los participantes se apartan del tiempo de respuesta medio con una desviación típica de `r whole(sd_participants)` ms. Las palabras, de `r whole(sd_words)` ms. El efecto de la frecuencia cambia de un participante a otro con una desviación típica de `r whole(sd_slopes)` ms. Los t-test no dan ninguno de estos números.
+
+**Dar la fórmula generativa.** El modelo se escribe como una ecuación con sus parámetros. Con ella se sabe qué supone el modelo y se pueden generar datos nuevos.
+
+$$
+\color{#003153}{\boldsymbol{\begin{aligned}
+&y = {\color{firebrick}`r whole(fixed[["(Intercept)"]])`} + u_j + w_k + ({\color{firebrick}`r whole(fixed[["frecuencia_dev"]])`} + v_j) \cdot \textbf{frecuencia} + \varepsilon \\[0.9em]
+&u_j \sim N(0, {\color{firebrick}`r whole(sd_participants)`^2}) \\
+&v_j \sim N(0, {\color{firebrick}`r whole(sd_slopes)`^2}) \\
+&w_k \sim N(0, {\color{firebrick}`r whole(sd_words)`^2}) \\
+&\varepsilon \sim N(0, {\color{firebrick}`r whole(sd_residual)`^2})
+\end{aligned}}}
+$$
+
+::: {.column-margin}
+$u_j$ y $v_j$ son las desviaciones del participante $j$: de su intercepto y de su efecto de la frecuencia. $w_k$ es la desviación de la palabra $k$.
+
+La frecuencia vale -0,5 en las palabras de frecuencia alta y +0,5 en las de baja.
+
+En rojo, los parámetros que estima el modelo.
+:::
+
+**Modelar los datos de una forma más cercana a la realidad.** Cada tiempo de respuesta depende a la vez de quién responde y de qué palabra es. El modelo trabaja con los `r n_trials` ensayos, sin promediar, y tiene en cuenta las dos cosas.
+
+# Session information
+
+```{r}
+#| label: session-info
+#| code-fold: true
+
+sessionInfo()
+```
+
+```{=html}
+<style>
+/* Modo presentación: lo que todavía no se ha revelado queda en fantasma */
+.pm-step { transition: opacity 0.25s ease; }
+.pm-ghost { opacity: 0.21; }
+#pm-badge {
+  position: fixed; right: 14px; bottom: 12px; z-index: 2000;
+  font-size: 0.75rem; color: #666666; background: rgba(255, 255, 255, 0.9);
+  border: 1px solid #dddddd; border-radius: 4px; padding: 3px 9px;
+}
+</style>
+<script>
+// Modo presentación (prototipo). Tecla P: activar o salir. Con el modo
+// activo, todo lo que queda por debajo se ve en fantasma (21 %) y cada
+// pulsación de la flecha derecha (o la barra espaciadora) revela el paso
+// siguiente; la flecha izquierda vuelve atrás. Un paso es un párrafo, un
+// punto de una lista, un bloque de código, su salida o una figura. Las notas
+// al margen aparecen con lo que explican y los títulos, con el primer paso
+// de su sección.
+// Sin activar, el documento se ve entero.
+(function () {
+  var steps = [];      // cada paso: los elementos que se revelan juntos
+  var pending = [];    // títulos que esperan al paso siguiente
+  var index = 0;       // cuántos pasos están revelados
+  var codeStep = null; // el paso del último bloque de código
+  var active = false;
+  var badge = null;
+
+  function addStep(element) {
+    var group = pending.concat([element]);
+    pending = [];
+    group.forEach(function (el) { el.classList.add("pm-step"); });
+    steps.push(group);
+  }
+  function visit(el) {
+    var tag = el.tagName;
+    if (tag === "SCRIPT" || tag === "STYLE" || el.id === "title-block-header") {
+      return;
+    }
+    if (tag === "SECTION") {
+      Array.prototype.forEach.call(el.children, visit);
+    } else if (/^H[1-6]$/.test(tag)) {
+      pending.push(el);
+    } else if (el.classList.contains("cell")) {
+      // el código y cada salida, por separado
+      Array.prototype.forEach.call(el.children, function (child) {
+        addStep(child);
+        if (child.querySelector("pre.sourceCode")) {
+          codeStep = steps.length - 1;
+        }
+      });
+    } else if (tag === "UL" || tag === "OL") {
+      Array.prototype.forEach.call(el.children, addStep);
+    } else if (el.classList.contains("column-margin")) {
+      // la nota al margen se revela con lo que explica: con la salida, o
+      // con el código si la nota va anclada a una línea del código
+      if (!steps.length || pending.length) {
+        addStep(el);
+        return;
+      }
+      var anchored = el.querySelectorAll(
+        "[data-output-line], [data-code-line], [data-figure-top], [data-math-row]"
+      );
+      if (!anchored.length) {
+        el.classList.add("pm-step");
+        steps[steps.length - 1].push(el);
+        return;
+      }
+      Array.prototype.forEach.call(anchored, function (note) {
+        var target = steps.length - 1;
+        if (note.hasAttribute("data-code-line") && codeStep !== null) {
+          target = codeStep;
+        }
+        note.classList.add("pm-step");
+        steps[target].push(note);
+      });
+    } else {
+      addStep(el);
+    }
+  }
+  function collect() {
+    var root = document.getElementById("quarto-document-content");
+    if (!root) { return; }
+    Array.prototype.forEach.call(root.children, visit);
+    if (pending.length) { addStep(pending.pop()); }
+  }
+  function render() {
+    steps.forEach(function (group, i) {
+      group.forEach(function (el) {
+        el.classList.toggle("pm-ghost", active && i >= index);
+      });
+    });
+    if (badge) { badge.style.display = active ? "block" : "none"; }
+  }
+  function bringIntoView(group) {
+    var box = group[group.length - 1].getBoundingClientRect();
+    var top = group[0].getBoundingClientRect().top;
+    if (box.bottom > window.innerHeight * 0.85 || top < 70) {
+      window.scrollTo({
+        top: window.scrollY + top - window.innerHeight * 0.25,
+        behavior: "smooth"
+      });
+    }
+  }
+  function start() {
+    // lo que ya queda por encima de la ventana se da por revelado
+    index = 0;
+    while (index < steps.length &&
+           steps[index][0].getBoundingClientRect().top < 100) {
+      index += 1;
+    }
+    active = true;
+    render();
+  }
+  function move(delta) {
+    var next = Math.max(0, Math.min(steps.length, index + delta));
+    if (next === index) { return; }
+    index = next;
+    render();
+    if (delta > 0) { bringIntoView(steps[index - 1]); }
+    if (delta < 0 && index > 0) { bringIntoView(steps[index - 1]); }
+  }
+  document.addEventListener("keydown", function (event) {
+    var target = event.target;
+    if (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) { return; }
+    if (event.metaKey || event.ctrlKey || event.altKey) { return; }
+    if (event.key === "p" || event.key === "P") {
+      if (active) { active = false; render(); } else { start(); }
+      return;
+    }
+    if (!active) { return; }
+    if (event.key === "ArrowRight" || event.key === " " ||
+        event.key === "PageDown") {
+      event.preventDefault();
+      move(1);
+    } else if (event.key === "ArrowLeft" || event.key === "PageUp") {
+      event.preventDefault();
+      move(-1);
+    } else if (event.key === "Escape") {
+      active = false;
+      render();
+    } else if (event.key === "F5" || event.key === "b" || event.key === ".") {
+      // botones de un mando de presentación (iniciar, pantalla en negro):
+      // con el modo activo no hacen nada, para no recargar la página
+      event.preventDefault();
+    }
+  });
+  window.addEventListener("load", function () {
+    collect();
+    badge = document.createElement("div");
+    badge.id = "pm-badge";
+    badge.textContent = "Modo presentación: → avanzar, ← volver, P salir";
+    badge.style.display = "none";
+    document.body.appendChild(badge);
+  });
+})();
+</script>
+```
