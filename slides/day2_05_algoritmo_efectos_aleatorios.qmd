@@ -1,0 +1,310 @@
+---
+title: "2.5 · Cómo decidir la estructura aleatoria"
+subtitle: "El algoritmo para reducir los efectos aleatorios"
+abstract: |
+  El resumen del día en un diagrama: qué hacer con el modelo máximo. Si da avisos, primero se intenta rescatar el optimizador (fase A) y después se reduce la estructura aleatoria (fase B). Si ajusta sin avisos, hay dos posturas: aceptarlo (Barr et al., 2013) o reducirlo igualmente (Bates et al., 2018). La reducción tiene cuatro pasos: quitar las correlaciones, quitar las varianzas que valen cero, quitar las varianzas no significativas y volver a incluir las correlaciones. Cada paso se documenta en el script.
+author: "Filip Andras — CIMCYC, Universidad de Granada"
+date: today
+date-format: "D MMMM YYYY"
+lang: es
+format:
+  html:
+    theme: cosmo
+    toc: true
+    toc-location: left
+    toc-depth: 3
+    embed-resources: true
+    mermaid:
+      theme: neutral       # diagrama en escala de grises
+    grid:
+      body-width: 780px
+      sidebar-width: 220px
+      margin-width: 400px
+    include-in-header:
+      - text: |
+          <style>
+          /* no horizontal scrollbar on wide console output (required) */
+          pre { white-space: pre-wrap; word-wrap: break-word; }
+          /* margin notes: space between paragraphs (Quarto removes it by default) */
+          .column-margin.column-container p { margin-bottom: 0.7em; }
+          .column-margin.column-container p:last-child { margin-bottom: 0; }
+          /* references inside the diagram: smaller and grey */
+          .ref { font-size: 13px; color: #666666; }
+          /* code inside margin notes: small enough for the 400px margin */
+          .column-margin pre code { font-size: 12px; }
+          .column-margin div.sourceCode { margin: 0.3em 0 0.5em 0; }
+          /* space between two margin notes that touch */
+          .column-margin [data-node] { padding-bottom: 0.5em; }
+          </style>
+---
+
+# El algoritmo
+
+> "We emphasize that we do not claim that our illustrations are the only way to carry out these analyses, but the strategy outlined above has yielded satisfactory results with all data sets we have analyzed so far. There is no cook-book substitute for theoretical considerations and developing statistical understanding. Each data-set deserves the exercise of judgement on part of the researcher."
+>
+> Bates et al. (2018, p. 5)
+
+```{mermaid}
+%%| label: re-algorithm
+%%{init: {"flowchart": {"wrappingWidth": 440, "rankSpacing": 47, "nodeSpacing": 24}}}%%
+flowchart TD
+  MAX["<b>Ajustar el modelo máximo</b><br/>Todas las pendientes que permite el diseño,<br/>con sus correlaciones."]
+  Q1{{"¿Ajusta sin avisos?<br/>Ni de convergencia ni de <i>singular fit</i>"}}
+  POST{{"<b>El modelo máximo ajusta sin avisos</b><br/>Dos posturas"}}
+  A(["<b>Aceptar</b><br/>El modelo máximo<br/>es el modelo final<br/><span class='ref'>Barr et al. (2013)</span>"])
+  B1["<b>Fase A · Rescatar el optimizador<br/>para que el modelo converja</b><br/><span class='ref'>Brown (2021) y la ayuda de lme4, ?convergence</span><div style='text-align:left; margin-top:6px'>1. Predictores continuos escalados y factores #quot;sum-coded#quot; (e.g., -0.5, 0.5)<br/>2. Probar todos los optimizadores: allFit()<br/>3. Más iteraciones y tolerancias: lmerControl()<br/>4. Más opciones: ?convergence</div>"]
+  Q2{{"¿Ajusta ahora sin avisos?"}}
+
+  MAX --> Q1
+  Q1 -- No --> B1
+  B1 ------------> Q2
+  Q2 -- Sí --> POST
+  Q1 -- Sí --> POST
+  Q2 -- No --> C0
+  POST -- "<i>Keep it maximal</i>" --> A
+  POST -- "Parsimonia" --> C0
+
+  subgraph C[" "]
+    C0["<b>Fase B · Reducir la estructura aleatoria</b><br/><span class='ref'>Bates et al. (2018)</span>"]
+    C1["<b>Paso 1 · Quitar correlaciones y PCA</b><br/>El mismo modelo con ||. Sus dimensiones, con rePCA()"]
+    C2["<b>Paso 2 · Quitar varianzas que valen cero y PCA</b><br/>Todas a la vez: no hace falta ir de una en una"]
+    C3["<b>Paso 3 · Quitar varianzas no significativas con anova() y PCA</b><div style='text-align:left; margin-top:6px'>Es iterativo, una varianza cada vez:<br/>a. Primero, las interacciones de orden más alto<br/>b. Dentro del mismo orden, la más pequeña<br/>c. Comparar con el modelo anterior: anova()<br/>d. Si el test no es significativo (p > .05), se quita</div>"]
+    Q3{{"¿Quitar otra varianza<br/>empeora el ajuste?"}}
+    C5["<b>Paso 4 · Volver a incluir las correlaciones</b><div style='text-align:left; margin-top:6px'>Entre las varianzas que han quedado, con anova()<br/>Se quedan solo si mejoran el ajuste<br/>Con contrastes no ortogonales, se salta</div>"]
+    C0 --> C1 --> C2 --> C3 --> Q3
+    Q3 -- No --> C3
+    Q3 -- Sí --> C5
+  end
+
+  FIN(["<b>Aceptar</b><br/>El modelo reducido<br/>es el modelo final"])
+  C5 --> FIN
+
+  classDef final fill:#ffffff,stroke:#003153,stroke-width:3px,color:#003153;
+  classDef header fill:none,stroke:none;
+  class A,FIN final;
+  class C0 header;
+```
+
+::: {.column-margin}
+::: {data-node="¿Ajusta sin avisos?"}
+**Degenerado** es lo que `lmer()` llama *singular fit*. El aviso dice `boundary (singular) fit`. Los datos no sostienen todos los parámetros de la estructura aleatoria.
+
+En la salida se ve como una correlación en ±1 o una varianza casi cero. En un modelo grande puede no verse a simple vista. Lo enseña `rePCA()`.
+:::
+
+::: {data-node="Rescatar el optimizador"}
+**Fase A, paso 1.** Si el aviso dice `Rescale variables?` o `very different scales`:
+
+```r
+# centrar y escalar el predictor continuo
+sleep <- sleep |>
+  mutate(days_z = as.numeric(scale(Days)))
+```
+:::
+
+::: {data-node="Rescatar el optimizador"}
+**Fase A, paso 2.** Si el aviso dice `Model failed to converge`:
+
+```r
+sleep_all <- allFit(sleep_model_slopes)
+```
+
+```
+bobyqa : [OK]
+Nelder_Mead : [OK]
+nlminbwrap : [OK]
+nloptwrap.NLOPT_LN_NELDERMEAD : [OK]
+nloptwrap.NLOPT_LN_BOBYQA : [OK]
+```
+
+Después se elige un optimizador que ajuste sin avisos y se usa para el modelo (Brown, 2021).
+:::
+
+::: {data-node="Rescatar el optimizador"}
+**Fase A, paso 3.** Si el aviso dice que se ha llegado al máximo de evaluaciones, dar más evaluaciones al optimizador. Por defecto son 100&nbsp;000.
+
+```r
+# optimizador por defecto de lmer(): maxeval
+ctrl <- lmerControl(optCtrl = list(maxeval = 1e6))
+# con bobyqa: maxfun
+ctrl <- lmerControl(optimizer = "bobyqa",
+                    optCtrl = list(maxfun = 1e6))
+# las opciones van en el argumento control de lmer()
+sleep_model_slopes <- lmer(Reaction ~ 1 + Days +
+                             (1 + Days | Subject),
+                           data = sleep,
+                           control = ctrl)
+```
+
+Las tolerancias dicen cuándo se para el optimizador. Por defecto valen 1e-8. Se pueden hacer más estrictas:
+
+```r
+ctrl <- lmerControl(optCtrl = list(xtol_abs = 1e-10,
+                                   ftol_abs = 1e-10))
+```
+:::
+
+::: {data-node="Quitar varianzas que valen cero y PCA"}
+**El criterio.** Las dimensiones que sostienen los datos son los componentes que hacen falta para llegar al 100 % de la varianza acumulada.
+
+`summary(rePCA(modelo))` da esa proporción acumulada en la fila `Cumulative Proportion`. En los ítems de Kronmüller y Barr: 0,79, 0,94, 0,97, 0,99 y 1,00. Son cinco dimensiones de ocho.
+:::
+
+::: {data-node="Quitar varianzas no significativas" data-node-line="d. Si el test"}
+**Fase B, paso 3d.** Se puede usar un criterio menos estricto que .05. Matuschek et al. (2017) usan α = .20 en sus simulaciones: una varianza se quita solo si *p* > .20. Con .05 se pueden quitar varianzas que los datos sostienen.
+:::
+
+::: {data-node="Volver a incluir las correlaciones"}
+**Contrastes ortogonales**: cada contraste pregunta algo independiente de los demás. Un ejemplo: dos factores de dos niveles codificados con −0,5 y +0,5, y su interacción.
+
+**Contrastes no ortogonales**: los contrastes comparten información. Un ejemplo: con tres niveles, comparar el 1 con el 2 y el 2 con el 3. El nivel 2 está en los dos contrastes. Sus pendientes aleatorias salen correlacionadas por la codificación, no por los datos. Por eso esa correlación no se vuelve a probar. Lo vemos más en detalle el día 3.
+:::
+:::
+
+::: {.callout-important title="Documentar cada paso"}
+Documentar cada paso en el script. Publicar el script con los datos, para que se pueda comprobar cada decisión (Brown, 2021; Matuschek et al., 2017).
+:::
+
+# Referencias
+
+Barr, D. J., Levy, R., Scheepers, C., y Tily, H. J. (2013). Random effects structure for confirmatory hypothesis testing: Keep it maximal. *Journal of Memory and Language, 68*(3), 255-278. <https://doi.org/10.1016/j.jml.2012.11.001>
+
+Bates, D., Kliegl, R., Vasishth, S., y Baayen, H. (2018). *Parsimonious mixed models*. arXiv. <https://arxiv.org/abs/1506.04967>
+
+Bates, D., Mächler, M., Bolker, B., y Walker, S. (2015). Fitting linear mixed-effects models using lme4. *Journal of Statistical Software, 67*(1), 1-48. <https://doi.org/10.18637/jss.v067.i01>
+
+Brown, V. A. (2021). An introduction to linear mixed-effects modeling in R. *Advances in Methods and Practices in Psychological Science, 4*(1). <https://doi.org/10.1177/2515245920960351>
+
+Matuschek, H., Kliegl, R., Vasishth, S., Baayen, H., y Bates, D. (2017). Balancing Type I error and power in linear mixed models. *Journal of Memory and Language, 94*, 305-315. <https://doi.org/10.1016/j.jml.2017.01.001>
+
+<script>
+// Notas al margen a la altura de una caja del diagrama.
+// Una nota con el atributo data-node="texto" se coloca a la altura de la
+// caja del diagrama que contiene ese texto. El desplazamiento va en
+// padding-top: Quarto borra el margin-top de las notas al cambiar el ancho.
+// Con data-node-line="texto" además, la nota va a la altura de la línea de
+// esa caja que contiene el texto (por ejemplo, la subregla d del paso 3).
+// Después se dibuja una flecha discontinua desde cada caja hasta su nota
+// (hasta la primera, si la caja tiene varias).
+(function () {
+  var SVG_NS = "http://www.w3.org/2000/svg";
+
+  // La capa donde se dibujan las flechas: un svg de 1 x 1 px en la esquina de
+  // la página, con el contenido visible fuera de su caja. No estorba al ratón
+  // ni cambia el alto del documento. Con tamaño 0 el navegador no lo dibuja
+  function arrowLayer() {
+    var layer = document.getElementById("note-arrows");
+    if (!layer) {
+      layer = document.createElementNS(SVG_NS, "svg");
+      layer.setAttribute("id", "note-arrows");
+      layer.setAttribute("width", "1");
+      layer.setAttribute("height", "1");
+      layer.style.position = "absolute";
+      layer.style.left = "0";
+      layer.style.top = "0";
+      layer.style.overflow = "visible";
+      layer.style.pointerEvents = "none";
+      layer.style.zIndex = "5";
+      var defs = document.createElementNS(SVG_NS, "defs");
+      var marker = document.createElementNS(SVG_NS, "marker");
+      marker.setAttribute("id", "note-arrow-head");
+      marker.setAttribute("markerWidth", "9");
+      marker.setAttribute("markerHeight", "9");
+      marker.setAttribute("refX", "8");
+      marker.setAttribute("refY", "4.5");
+      marker.setAttribute("orient", "auto");
+      marker.setAttribute("markerUnits", "userSpaceOnUse");
+      var head = document.createElementNS(SVG_NS, "path");
+      head.setAttribute("d", "M0,0 L9,4.5 L0,9 z");
+      head.setAttribute("fill", "#8a8a8a");
+      marker.appendChild(head);
+      defs.appendChild(marker);
+      layer.appendChild(defs);
+      document.body.appendChild(layer);
+    }
+    return layer;
+  }
+
+  function findBox(boxes, text) {
+    var target = null;
+    Array.prototype.forEach.call(boxes, function (box) {
+      if (!target && box.textContent.indexOf(text) !== -1) { target = box; }
+    });
+    return target;
+  }
+
+  // La altura a la que va una nota: el borde de arriba de su caja o, si la
+  // nota lleva data-node-line, la línea de la caja que contiene ese texto
+  function anchorTop(target, note) {
+    var top = target.getBoundingClientRect().top;
+    var lineText = note.getAttribute("data-node-line");
+    if (!lineText) { return top; }
+    var walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT);
+    var node = walker.nextNode();
+    while (node) {
+      var at = node.nodeValue.indexOf(lineText);
+      if (at !== -1) {
+        var range = document.createRange();
+        range.setStart(node, at);
+        range.setEnd(node, at + lineText.length);
+        return range.getBoundingClientRect().top - 2;
+      }
+      node = walker.nextNode();
+    }
+    return top;
+  }
+
+  function place() {
+    var svg = document.querySelector(".cell-output-display svg");
+    if (!svg) { return; }
+    var boxes = svg.querySelectorAll(".node");
+    var notes = document.querySelectorAll(".column-margin [data-node]");
+    Array.prototype.forEach.call(notes, function (note) {
+      var target = findBox(boxes, note.getAttribute("data-node"));
+      if (!target) { return; }
+      note.style.paddingTop = "0px";
+      var shift = anchorTop(target, note) -
+        note.getBoundingClientRect().top;
+      note.style.paddingTop = Math.max(0, shift) + "px";
+    });
+
+    // Las flechas, cuando todas las notas están ya en su sitio
+    var layer = arrowLayer();
+    var origin = layer.getBoundingClientRect();
+    Array.prototype.forEach.call(layer.querySelectorAll("line"), function (old) {
+      layer.removeChild(old);
+    });
+    var done = [];
+    Array.prototype.forEach.call(notes, function (note) {
+      var target = findBox(boxes, note.getAttribute("data-node"));
+      if (!target || done.indexOf(target) !== -1) { return; }
+      done.push(target);
+      var box = target.getBoundingClientRect();
+      var text = (note.firstElementChild || note).getBoundingClientRect();
+      // con la pantalla estrecha las notas bajan al cuerpo: no hay flecha
+      if (text.left < box.right + 40) { return; }
+      // la flecha llega a la primera línea de la nota y sale de la caja a
+      // esa misma altura (sin salirse de la caja)
+      var yNote = text.top + 11;
+      var yBox = Math.min(Math.max(yNote, box.top + 12), box.bottom - 12);
+      var line = document.createElementNS(SVG_NS, "line");
+      line.setAttribute("x1", box.right + 6 - origin.left);
+      line.setAttribute("y1", yBox - origin.top);
+      line.setAttribute("x2", text.left - 10 - origin.left);
+      line.setAttribute("y2", yNote - origin.top);
+      line.setAttribute("stroke", "#8a8a8a");
+      line.setAttribute("stroke-width", "1.2");
+      line.setAttribute("stroke-dasharray", "5 4");
+      line.setAttribute("marker-end", "url(#note-arrow-head)");
+      layer.appendChild(line);
+    });
+  }
+  window.addEventListener("load", function () {
+    place();
+    // el diagrama se dibuja después de cargar la página
+    [300, 1000, 2500].forEach(function (ms) { setTimeout(place, ms); });
+  });
+  window.addEventListener("resize", place);
+  if (window.ResizeObserver) { new ResizeObserver(place).observe(document.body); }
+})();
+</script>
