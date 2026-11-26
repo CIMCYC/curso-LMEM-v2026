@@ -7,7 +7,10 @@
 .quarto/
 *_files/
 *_cache/
-output/
+# fitted models and other results are made by the scripts; the one that takes
+# minutes to fit (kb_max_72, exercise 2.3) is published so it can be read
+**/output/*
+!exercises/output/kb_max_72.rds
 __pycache__/
 
 # --- Office lock files (created while a document is open) ---
