@@ -1,0 +1,1733 @@
+---
+title: "2.4 · Modelos mixtos parsimoniosos: Kliegl et al. (2015)"
+subtitle: "El segundo reanálisis de Bates et al. (2018), paso a paso"
+author: "Filip Andras — CIMCYC, Universidad de Granada"
+date: today
+date-format: "D MMMM YYYY"
+lang: es
+format:
+  html:
+    theme: cosmo
+    toc: true
+    toc-location: left
+    toc-depth: 3
+    embed-resources: true
+    mermaid:
+      theme: neutral       # diagrama en escala de grises
+    code-fold: false     # tutorial: el código se muestra siempre
+    code-tools: false    # "ver fuente" enseñaría el .qmd entero, con la solución del ejercicio
+    fig-format: retina   # 2x para pantallas HiDPI; cada figura se muestra a su tamaño de diseño
+    grid:
+      body-width: 780px     # ~85 caracteres de prosa; 80 de código sin partir
+      sidebar-width: 220px
+      margin-width: 400px   # figuras al margen (Tufte)
+    include-in-header:
+      - text: |
+          <style>
+          /* no horizontal scrollbar on wide console output (required) */
+          pre { white-space: pre-wrap; word-wrap: break-word; }
+          /* rendered output (results/console): grey left edge. Code chunks left unstyled. */
+          div.cell-output, div.cell-output-stdout {
+            border-left: 4px solid #bdbdbd;
+            border-radius: 4px;
+            background-color: #fcfcfc;
+            padding-left: 0.6em;
+            margin-top: 0.3em;
+          }
+          /* figures: no box (Tufte-like margin figures) */
+          div.cell-output-display { border-left: none; background-color: transparent; padding-left: 0; }
+          /* margin notes: space between paragraphs (Quarto removes it by default) */
+          .column-margin.column-container p { margin-bottom: 0.7em; }
+          .column-margin.column-container p:last-child { margin-bottom: 0; }
+          /* comments inside code chunks: green */
+          code span.co { color: #2e7d32 !important; }
+          /* console output lines that carry the key number */
+          .out-hl { background-color: #fff1b8; color: #b22222; }
+          /* the row of the model that is kept in a comparison */
+          .out-ok { background-color: #dcefdc; color: #1b5e20; }
+          /* a formula on several lines, with the look of inline code */
+          pre.formula { width: fit-content; padding: 0.25em 0.4em; background-color: rgba(233, 236, 239, 0.65); }
+          pre.formula code { color: rgb(125, 18, 186); }
+          /* the double bars || in the code of the chunks marked with class-source: hl-double-bar */
+          code span.code-hl { background-color: #fff1b8; color: #b22222 !important; font-weight: bold; }
+          /* summary(rePCA()) is up to 92 characters wide: a smaller font keeps the table in one block, with no scrollbar */
+          div.cell-output pre.wide-table { font-size: 0.74em; }
+          /* a capped line keeps only its capped part highlighted in presentation mode */
+          .pm-line.pm-capped.pm-hl { background-color: transparent; color: inherit; }
+          /* strip of steps under each step heading: current one highlighted, rest dimmed */
+          .step-bar { display: flex; align-items: stretch; gap: 5px; margin: 0.4em 0 1.6em 0; font-size: 0.74em; line-height: 1.25; }
+          .step-bar .step { flex: 1 1 0; display: flex; flex-direction: column; justify-content: center; text-align: center; padding: 7px 6px; border: 1px solid #9a9a9a; border-radius: 3px; background-color: #ececec; opacity: 0.35; }
+          .step-bar .step.final { border-radius: 18px; background-color: #ffffff; border-color: #003153; color: #003153; }
+          .step-bar .step.current { opacity: 1; background-color: #fff1b8; border: 2px solid #003153; color: #003153; }
+          .step-bar .arrow { align-self: center; color: #6b6b6b; opacity: 0.45; }
+          </style>
+execute:
+  echo: true
+  warning: false
+  message: false
+---
+
+```{r}
+#| label: setup
+#| include: false
+
+# install.packages(c("tidyverse", "lme4", "here", "patchwork"))
+library(tidyverse)
+library(lme4)
+library(here)       # rutas desde la raíz del proyecto
+library(patchwork)  # para juntar paneles en las figuras ilustrativas
+
+options(scipen = 999, width = 80)  # emparejado con body-width: 780px
+
+# Quitar los espacios que R deja al final de cada línea de la salida (solo
+# presentación): sin ellos, las tablas de 79 u 80 caracteres caben enteras
+local({
+  default_output <- knitr::knit_hooks$get("output")
+  knitr::knit_hooks$set(output = function(x, options) {
+    default_output(gsub(pattern = "[ \t]+(\n|$)", replacement = "\\1", x = x),
+                   options)
+  })
+})
+
+# Las casillas de un factor aleatorio, colocadas como en la salida de lmer():
+# una columna con la varianza de cada efecto y, a su derecha, el triángulo de
+# correlaciones (solo presentación). Todas las casillas miden lo mismo.
+# x0, y0     = esquina de arriba a la izquierda de la rejilla
+# variances  = los efectos que tienen varianza en el modelo
+# correlated = los efectos entre los que se estiman correlaciones
+grid_cells <- function(effects, x0, y0, variances = seq_along(effects),
+                       correlated = variances) {
+  bind_rows(
+    tibble(x = x0, y = y0 + variances, type = "Varianza"),
+    expand_grid(row = correlated, col = correlated) |>
+      filter(row > col) |>
+      transmute(x = x0 + 0.5 + col, y = y0 + row, type = "Correlación"),
+    tibble(x = x0, y = y0 + setdiff(seq_along(effects), variances),
+           type = "Sin varianza")
+  )
+}
+grid_labels <- function(effects, x0, y0) {
+  tibble(x = x0 - 0.85, y = y0 + seq_along(effects), label = effects)
+}
+# cells, labels = lo que devuelven las dos funciones de arriba
+# titles = una fila por rótulo: x, y, label y bold (TRUE o FALSE)
+draw_grids <- function(cells, labels, titles, x_limits) {
+  ggplot() +
+    geom_tile(data = filter(cells, type != "Sin varianza"),
+              mapping = aes(x = x, y = y, fill = type),
+              width = 0.86, height = 0.86) +
+    geom_tile(data = filter(cells, type == "Sin varianza"),
+              mapping = aes(x = x, y = y), width = 0.86, height = 0.86,
+              fill = NA, colour = "grey70", linewidth = 0.3,
+              linetype = "dotted") +
+    geom_text(data = labels, mapping = aes(x = x, y = y, label = label),
+              hjust = 1, size = 2.9, colour = "grey30") +
+    geom_text(data = filter(titles, bold),
+              mapping = aes(x = x, y = y, label = label),
+              hjust = 0, size = 3.7, fontface = "bold") +
+    geom_text(data = filter(titles, !bold),
+              mapping = aes(x = x, y = y, label = label),
+              hjust = 0, size = 3.3, colour = "grey30") +
+    scale_fill_manual(values = c("Varianza" = "grey10",
+                                 "Correlación" = "grey78"),
+                      breaks = c("Varianza", "Correlación"), name = NULL) +
+    scale_y_reverse() +
+    coord_fixed(xlim = x_limits, clip = "off") +
+    theme_void(base_size = 11) +
+    theme(legend.position = "bottom", legend.key.size = unit(0.35, "cm"))
+}
+
+kkl_effects <- c("Intercepto", "spt", "obj", "grv", "orn",
+                 "spt:orn", "obj:orn", "grv:orn")
+```
+
+```{r}
+#| label: kkl-helpers
+#| include: false
+
+# Funciones para escribir los números en el texto (solo presentación).
+# El estadístico del test de razón de verosimilitudes entre dos modelos, con
+# coma decimal, y su valor p al estilo APA (sin el cero inicial)
+lrt_chisq <- function(reduced, full) {
+  format(round(anova(reduced, full)$Chisq[2], digits = 2), nsmall = 2,
+         decimal.mark = ",")
+}
+lrt_p <- function(reduced, full) {
+  p <- anova(reduced, full)[["Pr(>Chisq)"]][2]
+  if (p < 0.001) {
+    "< .001"
+  } else {
+    # dos decimales, o tres si p es menor que .01 (p = .001, no p = .00)
+    decimals <- if (p < 0.01) 3 else 2
+    paste("=", sub(pattern = "^0", replacement = "",
+                   x = format(round(p, digits = decimals), nsmall = decimals)))
+  }
+}
+```
+
+El segundo ejemplo de Bates, Kliegl, Vasishth y Baayen (2018, sección 3.3): el experimento de Kliegl, Kuschela y Laubrock (2015). Los pasos son los del [2.3](day2_03_bates2018_kb07.html).
+
+# El ejemplo: Kliegl et al. (2015)
+
+> Un experimento de atención visual. En la pantalla hay dos rectángulos. Una señal aparece en un extremo de uno de ellos. Después aparece el objetivo, y hay que detectarlo lo más rápido posible.
+
+```{r}
+#| label: kkl-task-figure
+#| echo: false
+#| fig-width: 7.5
+#| fig-height: 2.9
+
+# Esquema de un ensayo en tres planos (solo presentación): los rectángulos,
+# la señal y el objetivo. A la derecha, la otra orientación.
+# ox, oy = dónde se dibuja cada plano. Cada uno baja un poco respecto al
+# anterior, como en las figuras de los artículos.
+frames <- tibble(
+  title = c("1. Rectángulos", "2. Señal", "3. Objetivo", "Orientación diagonal"),
+  ox = c(0, 5.2, 10.4, 18.8),
+  oy = c(0, -0.9, -1.8, -0.9)
+)
+screens <- frames |>
+  mutate(xmin = ox - 0.9, xmax = ox + 4.9, ymin = oy - 0.2, ymax = oy + 4.2)
+
+# los dos rectángulos, en vertical, en los tres primeros planos
+upright <- expand_grid(slice(frames, 1:3), left = c(0.6, 2.6)) |>
+  mutate(xmin = ox + left, xmax = ox + left + 0.8,
+         ymin = oy + 0.5, ymax = oy + 3.5)
+
+# los mismos dos rectángulos girados 45 grados, en el cuarto plano
+rotate <- function(x, y, centre_x, centre_y, angle) {
+  tibble(x = centre_x + (x - centre_x) * cos(angle) - (y - centre_y) * sin(angle),
+         y = centre_y + (x - centre_x) * sin(angle) + (y - centre_y) * cos(angle))
+}
+corners <- tibble(rectangle = rep(c("a", "b"), each = 4),
+                  x = c(0.6, 1.4, 1.4, 0.6, 2.6, 3.4, 3.4, 2.6),
+                  y = rep(c(0.5, 0.5, 3.5, 3.5), times = 2))
+diagonal <- bind_cols(select(corners, rectangle),
+                      rotate(x = corners$x, y = corners$y, centre_x = 2,
+                             centre_y = 2, angle = pi / 4)) |>
+  mutate(x = x + 18.8, y = y - 0.9)
+
+# la señal, en el segundo plano: arriba, en el rectángulo de la izquierda
+cue <- tibble(x = 5.2 + 1, y = -0.9 + 3)
+
+# los cuatro sitios donde puede aparecer el objetivo, en el tercer plano
+targets <- tibble(
+  code = c("val", "sod", "dos", "dod"),
+  x = 10.4 + c(1, 1, 3, 3),
+  y = -1.8 + c(3, 1, 3, 1),
+  label_x = 10.4 + c(0.3, 0.3, 3.7, 3.7),
+  hjust = c(1, 1, 0, 0)
+)
+
+ggplot() +
+  geom_rect(data = screens,
+            mapping = aes(xmin = xmin, xmax = xmax, ymin = ymin, ymax = ymax),
+            fill = "white", colour = "grey55") +
+  geom_rect(data = upright,
+            mapping = aes(xmin = xmin, xmax = xmax, ymin = ymin, ymax = ymax),
+            fill = "grey92", colour = "grey25") +
+  geom_polygon(data = diagonal,
+               mapping = aes(x = x, y = y, group = rectangle),
+               fill = "grey92", colour = "grey25") +
+  geom_point(data = cue, mapping = aes(x = x, y = y), shape = 16, size = 3.6,
+             colour = "black") +
+  # el objetivo es un rectángulo pequeño: shape = 22 dibuja un cuadrado
+  geom_point(data = targets, mapping = aes(x = x, y = y), shape = 22,
+             size = 3.2, fill = "white", colour = "grey25") +
+  geom_text(data = targets,
+            mapping = aes(x = label_x, y = y, label = code, hjust = hjust),
+            size = 3.2, colour = "grey15") +
+  geom_text(data = frames,
+            mapping = aes(x = ox + 2, y = oy + 4.75, label = title),
+            size = 3.3, fontface = "bold") +
+  # la flecha del tiempo, por debajo de los tres planos
+  annotate(geom = "segment", x = -0.6, y = -1.0, xend = 14.4, yend = -3.6,
+           colour = "grey45", arrow = arrow(length = unit(0.18, "cm"))) +
+  annotate(geom = "text", x = 14.7, y = -3.7, label = "tiempo", hjust = 0,
+           size = 3.1, colour = "grey35") +
+  coord_fixed(xlim = c(-1.2, 24.2), ylim = c(-4.1, 5.2)) +
+  theme_void()
+```
+
+::: {.column-margin}
+Primero se ven los dos rectángulos. Después aparece la señal, el punto negro. Después, el objetivo, un rectángulo pequeño o grande, en uno de los cuatro sitios.
+
+En la orientación diagonal los rectángulos están girados 45°.
+:::
+
+Tres variables:
+
+| Variable | Niveles | Cuáles |
+|---|---|---|
+| Posición del objetivo | 4 | `val`, `sod`, `dos` y `dod` |
+| Orientación de los rectángulos | 2 | Cardinal vs. diagonal |
+| Tamaño del objetivo | 2 | Grande vs. pequeño |
+
+::: {.column-margin}
+Es un diseño 4 × 2 × 2. La posición y la orientación son *within-participant*. El tamaño es *between-participant*: 43 participantes con cada tamaño.
+
+Aquí no hay ítems. El único factor aleatorio son los 86 participantes (`subj`).
+:::
+
+Los cuatro niveles de la posición del objetivo:
+
+| Nivel | Sigla de | El objetivo aparece | Ensayos |
+|---|---|---|---|
+| `val` | *valid* | Donde la señal | 70 % |
+| `sod` | *same object, different position* | En el mismo rectángulo, en el otro extremo | 10 % |
+| `dos` | *different object, same position* | En el otro rectángulo, a la misma distancia de la señal | 10 % |
+| `dod` | *different object, different position* | En el otro rectángulo, en el otro extremo | 10 % |
+
+La posición entra en el modelo como tres contrastes entre niveles vecinos:
+
+| Contraste | Efecto | Compara |
+|---|---|---|
+| `spt` | Espacial | `sod` vs. `val` |
+| `obj` | Del objeto | `dos` vs. `sod` |
+| `grv` | De gravitación | `dos` vs. `dod` |
+
+::: {.column-margin}
+No es *dummy coding*. Son contrastes de diferencias sucesivas (`sdif`): cada coeficiente es la diferencia entre dos niveles vecinos. El intercepto es la media de todas las condiciones, no la de `val`.
+
+La orientación es `orn` y el tamaño, `sze`.
+
+La variable dependiente es el logaritmo del tiempo de respuesta, `lrt`.
+:::
+
+La parte fija del modelo, en su forma corta:
+
+`lrt ~ 1 + sze * (spt + obj + grv) * orn`
+
+::: {.column-margin}
+`*` pide los efectos principales y todas sus interacciones.
+:::
+
+Desgranada, son 16 efectos: el intercepto, cinco efectos principales, siete interacciones dobles y tres triples.
+
+```{.formula}
+lrt ~ 1 +
+  sze + spt + obj + grv + orn +
+  sze:spt + sze:obj + sze:grv + sze:orn + spt:orn + obj:orn + grv:orn +
+  sze:spt:orn + sze:obj:orn + sze:grv:orn
+```
+
+::: {.column-margin}
+Entre `spt`, `obj` y `grv` no hay interacciones: son tres contrastes de la misma variable.
+:::
+
+# Efectos aleatorios: *Keep it maximal*
+
+`(1 + (spt + obj + grv) * orn | subj)`
+
+::: {.column-margin}
+En la forma corta se ve que solo `orn` está en interacción con los tres contrastes.
+:::
+
+Desgranada:
+
+`(1 + spt + obj + grv + orn + spt:orn + obj:orn + grv:orn | subj)`
+
+::: {.column-margin}
+Un solo término pide 36 parámetros.
+:::
+
+Los tres contrastes, la orientación y sus interacciones son *within-participant*. El tamaño es *between-participant*: cada participante ve un solo tamaño, así que no puede tener pendiente variable.
+
+```{r}
+#| label: kkl-parameter-grid
+#| echo: false
+#| fig-width: 4.6
+#| fig-height: 3.9
+
+draw_grids(
+  cells = grid_cells(effects = kkl_effects, x0 = 4.5, y0 = 0),
+  labels = grid_labels(effects = kkl_effects, x0 = 4.5, y0 = 0),
+  titles = tibble(x = 4, y = -1.1, label = "Por participante: 36 parámetros",
+                  bold = TRUE),
+  x_limits = c(0, 14)
+)
+```
+
+::: {.column-margin}
+Ocho varianzas, en negro: el intercepto y siete pendientes.
+
+Y 28 correlaciones, en gris.
+:::
+
+```{r}
+#| label: kkl-data
+#| include: false
+
+# Descargar los datos del repositorio de RePsychLing (solo la primera vez)
+kkl_file <- here("exercises", "data", "raw_data", "KKL.rda")
+if (!file.exists(kkl_file)) {
+  download.file(
+    url = "https://github.com/dmbates/RePsychLing/raw/master/data/KKL.rda",
+    destfile = kkl_file,
+    mode = "wb"
+  )
+}
+
+# load() lee el archivo .rda y crea el objeto KKL
+load(kkl_file)
+kkl <- as_tibble(KKL) |>
+  select(subj, tar, cardinal, size, rt, lrt, sze, spt, obj, grv, orn)
+```
+
+# El modelo máximo
+
+Hay que estimar:
+
+- **16 efectos fijos**: el intercepto, los cinco efectos principales y sus interacciones.
+- **8 varianzas**: el intercepto y siete pendientes por participante.
+- **28 correlaciones**: todas las que hay entre esos ocho efectos.
+- **1 varianza residual**.
+
+En total, 53 parámetros. De ellos, 36 están en la parte aleatoria.
+
+Como en el código del artículo, todos los modelos se ajustan con máxima verosimilitud (`REML = FALSE`).
+
+```{r}
+#| label: kkl-max
+#| cache: true
+#| message: true
+
+# Tarda alrededor de medio minuto
+kkl_max_36 <- lmer(
+  lrt ~ 1 + sze * (spt + obj + grv) * orn +
+    (1 + spt + obj + grv + orn + spt:orn + obj:orn + grv:orn | subj),
+  data = kkl, REML = FALSE
+)
+```
+
+::: {.column-margin}
+En el artículo el modelo converge con un aviso distinto, sobre el número de evaluaciones. Con la versión actual de `lme4`, `lmer()` avisa de que el ajuste es degenerado.
+:::
+
+```{r}
+#| label: kkl-max-save
+
+saveRDS(object = kkl_max_36,
+        file = here("exercises", "output", "kkl_max_36.rds"))
+# kkl_max_36 <- readRDS(file = here("exercises", "output", "kkl_max_36.rds"))
+```
+
+::: {.callout-tip title="Tip"}
+Guardar el modelo ajustado, para no tener que esperar otra vez. La próxima vez, en lugar de ajustarlo, se lee con la línea de `readRDS()` (quitando el `#`).
+:::
+
+El modelo, con sus efectos aleatorios y sus efectos fijos:
+
+```{r}
+#| label: kkl-max-summary
+
+# ranef.comp = "Std.Dev." deja en la parte aleatoria solo las desviaciones
+# típicas, sin las varianzas, para que la tabla quepa sin partirse
+print(summary(kkl_max_36), ranef.comp = "Std.Dev.")
+```
+
+::: {.column-margin}
+::: {data-output-line="Random effects:"}
+**Efectos aleatorios.** A primera vista, las estimaciones parecen razonables. Ninguna desviación típica vale 0 y ninguna correlación llega a +1 o a -1.
+
+Pero son 36 parámetros para 86 participantes.
+:::
+::: {data-output-line="Fixed effects:"}
+**Efectos fijos.** Son 16: el intercepto, los cinco efectos principales y sus interacciones.
+:::
+:::
+
+# Los resultados principales
+
+El experimento muestra dos efectos (viñeta `KKL` de `RePsychLing`):
+
+- **Efecto espacial.** El objetivo se detecta antes donde la señal (`val`) que en cualquier otro sitio.
+- **Efecto del objeto.** Fuera de la señal, se detecta antes en el mismo rectángulo (`sod`) que en el otro a la misma distancia (`dos`).
+
+El tiempo de respuesta medio en los niveles de cada variable:
+
+```{r}
+#| label: kkl-means-figure
+#| echo: false
+#| fig-width: 7.5
+#| fig-height: 3.2
+
+# Media del RT en los niveles de cada variable (los efectos principales)
+main_effect_means <- bind_rows(
+  kkl |>
+    summarise(mean_rt = mean(rt), .by = tar) |>
+    transmute(variable = "Posición del objetivo",
+              level = as.character(tar),
+              mean_rt),
+  kkl |>
+    summarise(mean_rt = mean(rt), .by = cardinal) |>
+    transmute(variable = "Orientación",
+              level = as.character(cardinal),
+              mean_rt),
+  kkl |>
+    summarise(mean_rt = mean(rt), .by = size) |>
+    transmute(variable = "Tamaño del objetivo",
+              level = if_else(size == "big", "grande", "pequeño"),
+              mean_rt)
+) |>
+  mutate(variable = fct_inorder(variable),
+         level = factor(level,
+                        levels = c("val", "sod", "dos", "dod",
+                                   "cardinal", "diagonal",
+                                   "grande", "pequeño")))
+
+ggplot(data = main_effect_means,
+       mapping = aes(x = level, y = mean_rt, group = variable)) +
+  geom_line(colour = "grey25") +
+  geom_point(size = 2.8, colour = "black") +
+  geom_text(mapping = aes(label = round(mean_rt)), vjust = -1.1, size = 3.3,
+            colour = "grey25") +
+  facet_wrap(~ variable, scales = "free_x") +
+  scale_y_continuous(limits = c(262, 336)) +
+  labs(x = NULL, y = "Tiempo de respuesta (ms)") +
+  theme_classic(base_size = 11) +
+  theme(strip.background = element_blank(),
+        strip.text = element_text(face = "bold", size = 11))
+```
+
+::: {.column-margin}
+Con los rectángulos en diagonal y con el objetivo pequeño se responde más despacio.
+
+Son 53 765 ensayos, entre 568 y 640 por participante: las respuestas correctas dadas en menos de 750 ms.
+:::
+
+# `rePCA()`: cuántas dimensiones de efectos aleatorios sostienen los datos
+
+```{r}
+#| label: kkl-max-repca
+#| R.options: !expr 'list(scipen = 5, width = 100)'  # con 80, o con el ultimo componente (5.7e-18) sin notacion cientifica, R parte la tabla en dos bloques
+#| class-output: wide-table
+
+summary(rePCA(kkl_max_36))
+```
+
+::: {.column-margin}
+::: {data-output-line="Cumulative Proportion"}
+La proporción acumulada llega a 1,00 con cinco componentes. Los tres últimos no tienen varianza.
+
+En el artículo son dos los componentes sin varianza. Con la versión actual de `lme4` salen tres.
+:::
+:::
+
+## El modelo está sobreparametrizado (*overparameterized*): le estamos pidiendo demasiado a los datos
+
+# Reducir el modelo paso a paso
+
+Los pasos son los del [2.3](day2_03_bates2018_kb07.html), con uno más al final: quitar las correlaciones débiles.
+
+```{mermaid}
+%%| label: kkl-reduction-steps
+%%| echo: false
+%%{init: {"flowchart": {"wrappingWidth": 460, "rankSpacing": 30, "nodeSpacing": 30}}}%%
+flowchart TD
+  MAX(["<b>Modelo máximo</b>"])
+  P1["<b>Paso 1 · Quitar correlaciones y PCA</b><br/>El mismo modelo con ||. Sus dimensiones, con rePCA()"]
+  P2["<b>Paso 2 · Quitar varianzas que valen cero y PCA</b><br/>Todas a la vez: no hace falta ir de una en una"]
+  P3["<b>Paso 3 · Quitar varianzas no significativas con anova() y PCA</b><div style='text-align:left; margin-top:6px'>Es iterativo, una varianza cada vez:<br/>a. Primero, las interacciones de orden más alto<br/>b. Dentro del mismo orden, la más pequeña<br/>c. Comparar con el modelo anterior: anova()<br/>d. Si el test no es significativo (p > .05), se quita</div>"]
+  Q{{"¿Quitar otra varianza<br/>empeora el ajuste?"}}
+  P4["<b>Paso 4 · Volver a incluir las correlaciones</b><br/>Entre las varianzas que han quedado, con anova()"]
+  P5["<b>Paso 5 · Quitar las correlaciones débiles</b><br/>Y comprobar con anova() que el ajuste no empeora"]
+  FIN(["<b>Modelo final</b>"])
+
+  MAX --> P1 --> P2 --> P3 --> Q
+  Q -- No --> P3
+  Q -- Sí --> P4
+  P4 --> P5 --> FIN
+
+  classDef final fill:#ffffff,stroke:#003153,stroke-width:3px,color:#003153;
+  class MAX,FIN final;
+```
+
+:::::: {.content-hidden when-meta="solucion"}
+## El ejercicio
+
+Reducir la parte aleatoria del modelo máximo, paso a paso, en el script `day2_04_bates2018_kkl_student.R`.
+
+| Paso | Modelo | Qué hacer |
+|---|---|---|
+| 1 | `kkl_zcp_8` | El modelo máximo con `||`. Mirar `VarCorr()` y `summary(rePCA())`. |
+| 2 | `kkl_zcp_6` | Quitar las varianzas que valen cero o casi cero, comentándolas con `#`. Mirar `summary(rePCA())`. |
+| 3 | | Probar las seis varianzas de una en una. Cada modelo, contra `kkl_zcp_6` con `anova()`. |
+| 4 | `kkl_cor_6` | Las seis varianzas con sus correlaciones. Compararlo con `kkl_zcp_6`. |
+| 5 | `kkl_final` | Dejar solo las correlaciones entre el intercepto, `spt` y `grv`. Compararlo con `kkl_cor_6`. |
+| Final | | `summary(kkl_final)`. Compararlo con `kkl_max_36`. |
+
+::: {.column-margin}
+El script carga los datos y ajusta el modelo máximo. El resto se completa donde pone `# TU_CODIGO_AQUI`.
+
+En todas las comparaciones, el test no es significativo si *p* > .05.
+
+En el paso 3 el orden es el del 2.3: la interacción, las pendientes de menor a mayor y el intercepto. Para quitar el intercepto se escribe `0` en lugar de `1`.
+:::
+::::::
+
+:::::: {.content-visible when-meta="solucion"}
+# Paso 1. Quitar correlaciones y PCA
+
+```{=html}
+<div class="step-bar" aria-label="Paso actual de la reducción">
+  <div class="step current"><b>Paso 1</b><br>Quitar correlaciones y PCA</div>
+  <div class="arrow">&rarr;</div>
+  <div class="step"><b>Paso 2</b><br>Quitar varianzas que valen cero y PCA</div>
+  <div class="arrow">&rarr;</div>
+  <div class="step"><b>Paso 3</b><br>Quitar varianzas no significativas con anova() y PCA</div>
+  <div class="arrow">&rarr;</div>
+  <div class="step"><b>Paso 4</b><br>Volver a incluir las correlaciones</div>
+  <div class="arrow">&rarr;</div>
+  <div class="step"><b>Paso 5</b><br>Quitar las correlaciones débiles</div>
+  <div class="arrow">&rarr;</div>
+  <div class="step final"><b>Modelo final</b></div>
+</div>
+```
+
+```{r}
+#| label: kkl-zcp-8
+#| class-output: [hl-row, row-subj-6, row-subj-7]
+#| class-source: hl-double-bar
+#| cache: true
+#| message: true
+
+kkl_zcp_8 <- lmer(
+  lrt ~ 1 + sze * (spt + obj + grv) * orn +
+    (1 + spt + obj + grv + orn + spt:orn + obj:orn + grv:orn || subj),
+  data = kkl, REML = FALSE
+)
+
+VarCorr(kkl_zcp_8)
+```
+
+::: {.column-margin}
+::: {data-output-line="obj:orn"}
+Sin las correlaciones, dos desviaciones típicas salen en 0 o casi en 0: las de `obj:orn` y `grv:orn`.
+
+El modelo sigue siendo degenerado.
+:::
+:::
+
+```{r}
+#| label: kkl-zcp-8-repca
+#| R.options: !expr 'list(width = 100)'  # con 80, R parte la tabla en dos bloques
+#| class-output: wide-table
+
+summary(rePCA(kkl_zcp_8))
+```
+
+::: {.column-margin}
+::: {data-output-line="Cumulative Proportion"}
+Siete componentes de ocho tienen varianza, y el séptimo aporta menos del 1 %.
+:::
+:::
+
+## El modelo sigue sobreparametrizado (*overparameterized*)
+::::::
+
+:::::: {.content-visible when-meta="solucion"}
+# Paso 2. Quitar varianzas que valen cero y PCA
+
+```{=html}
+<div class="step-bar" aria-label="Paso actual de la reducción">
+  <div class="step"><b>Paso 1</b><br>Quitar correlaciones y PCA</div>
+  <div class="arrow">&rarr;</div>
+  <div class="step current"><b>Paso 2</b><br>Quitar varianzas que valen cero y PCA</div>
+  <div class="arrow">&rarr;</div>
+  <div class="step"><b>Paso 3</b><br>Quitar varianzas no significativas con anova() y PCA</div>
+  <div class="arrow">&rarr;</div>
+  <div class="step"><b>Paso 4</b><br>Volver a incluir las correlaciones</div>
+  <div class="arrow">&rarr;</div>
+  <div class="step"><b>Paso 5</b><br>Quitar las correlaciones débiles</div>
+  <div class="arrow">&rarr;</div>
+  <div class="step final"><b>Modelo final</b></div>
+</div>
+```
+
+Se quitan las dos varianzas estimadas en cero o casi en cero y se vuelve a ajustar. Quedan seis.
+
+```{r}
+#| label: kkl-zcp-6
+#| cache: true
+#| message: true
+
+# Los efectos que se quitan en este paso van comentados con #, cada uno en
+# su línea
+kkl_zcp_6 <- lmer(
+  lrt ~ 1 + sze * (spt + obj + grv) * orn +
+    (1 + spt + obj + grv + orn + spt:orn
+     # + obj:orn
+     # + grv:orn
+     || subj),
+  data = kkl, REML = FALSE
+)
+
+VarCorr(kkl_zcp_6)
+```
+
+```{r}
+#| label: kkl-zcp-7
+#| cache: true
+#| include: false
+
+# El modelo sin la única varianza que vale exactamente cero (obj:orn), para
+# decir en la nota qué pasa con grv:orn si no se quita en este paso
+kkl_zcp_7 <- lmer(
+  lrt ~ 1 + sze * (spt + obj + grv) * orn +
+    (1 + spt + obj + grv + orn + spt:orn + grv:orn || subj),
+  data = kkl, REML = FALSE
+)
+```
+
+::: {.column-margin}
+`lmer()` ya no avisa. Quedan seis varianzas.
+
+**Por qué dos y no una.** La PCA solo deja un componente sin varianza. Los autores quitan también `grv:orn`: su desviación típica es casi cero y el séptimo componente explica menos del 1 % (Bates et al., 2018, p. 17).
+
+Quitando solo `obj:orn`, la otra cae en el paso 3: χ²(1) = `r lrt_chisq(reduced = kkl_zcp_6, full = kkl_zcp_7)`, *p* `r lrt_p(reduced = kkl_zcp_6, full = kkl_zcp_7)`.
+:::
+
+```{r}
+#| label: kkl-zcp-6-repca
+#| class-output: wide-table
+
+summary(rePCA(kkl_zcp_6))
+```
+
+::: {.column-margin}
+::: {data-output-line="Cumulative Proportion"}
+Los seis componentes tienen varianza. El modelo ya no es degenerado: está **identificado**. Los datos sostienen sus seis varianzas.
+:::
+:::
+::::::
+
+:::::: {.content-visible when-meta="solucion"}
+# Paso 3. Quitar varianzas no significativas con `anova()` y PCA
+
+```{=html}
+<div class="step-bar" aria-label="Paso actual de la reducción">
+  <div class="step"><b>Paso 1</b><br>Quitar correlaciones y PCA</div>
+  <div class="arrow">&rarr;</div>
+  <div class="step"><b>Paso 2</b><br>Quitar varianzas que valen cero y PCA</div>
+  <div class="arrow">&rarr;</div>
+  <div class="step current"><b>Paso 3</b><br>Quitar varianzas no significativas con anova() y PCA</div>
+  <div class="arrow">&rarr;</div>
+  <div class="step"><b>Paso 4</b><br>Volver a incluir las correlaciones</div>
+  <div class="arrow">&rarr;</div>
+  <div class="step"><b>Paso 5</b><br>Quitar las correlaciones débiles</div>
+  <div class="arrow">&rarr;</div>
+  <div class="step final"><b>Modelo final</b></div>
+</div>
+```
+
+Ahora se prueban las seis varianzas con el test de razón de verosimilitudes (*likelihood ratio test*; LRT), de una en una. El orden:
+
+1. La interacción: `spt:orn`.
+2. Las pendientes de los efectos principales, empezando por la más pequeña.
+3. El intercepto.
+
+Cada vez, el modelo sin esa varianza se compara con `kkl_zcp_6` con `anova()`. Si el test no es significativo (*p* > .05), la varianza se quita.
+
+::::: {.panel-tabset}
+
+## 1
+
+**1 de 6.** `spt:orn`. La única interacción que queda.
+
+```{r}
+#| label: kkl-step3-varcorr-1
+#| class-output: [hl-row, row-subj-5]
+
+VarCorr(kkl_zcp_6)
+```
+
+```{r}
+#| label: kkl-no-so
+#| cache: true
+#| R.options: !expr 'list(width = 100)'  # con 80, R parte la tabla en dos bloques
+#| class-output: [hl-ok, ok-kkl_zcp_6]
+
+kkl_no_so <- lmer(
+  lrt ~ 1 + sze * (spt + obj + grv) * orn +
+    (1 + spt + obj + grv + orn
+     # + spt:orn
+     || subj),
+  data = kkl, REML = FALSE
+)
+
+anova(kkl_no_so, kkl_zcp_6)
+```
+
+El ajuste empeora: χ²(1) = `r lrt_chisq(reduced = kkl_no_so, full = kkl_zcp_6)`, *p* `r lrt_p(reduced = kkl_no_so, full = kkl_zcp_6)`. La varianza se queda.
+
+## 2
+
+**2 de 6.** `obj`. La pendiente más pequeña.
+
+```{r}
+#| label: kkl-step3-varcorr-2
+#| class-output: [hl-row, row-subj-2]
+
+VarCorr(kkl_zcp_6)
+```
+
+```{r}
+#| label: kkl-no-obj
+#| cache: true
+#| R.options: !expr 'list(width = 100)'  # con 80, R parte la tabla en dos bloques
+#| class-output: [hl-ok, ok-kkl_zcp_6]
+
+kkl_no_obj <- lmer(
+  lrt ~ 1 + sze * (spt + obj + grv) * orn +
+    (1 + spt
+     # + obj
+     + grv + orn + spt:orn || subj),
+  data = kkl, REML = FALSE
+)
+
+anova(kkl_no_obj, kkl_zcp_6)
+```
+
+El ajuste empeora: χ²(1) = `r lrt_chisq(reduced = kkl_no_obj, full = kkl_zcp_6)`, *p* `r lrt_p(reduced = kkl_no_obj, full = kkl_zcp_6)`. La varianza se queda.
+
+## 3
+
+**3 de 6.** `grv`. La siguiente pendiente más pequeña.
+
+```{r}
+#| label: kkl-step3-varcorr-3
+#| class-output: [hl-row, row-subj-3]
+
+VarCorr(kkl_zcp_6)
+```
+
+```{r}
+#| label: kkl-no-grv
+#| cache: true
+#| R.options: !expr 'list(width = 100)'  # con 80, R parte la tabla en dos bloques
+#| class-output: [hl-ok, ok-kkl_zcp_6]
+
+kkl_no_grv <- lmer(
+  lrt ~ 1 + sze * (spt + obj + grv) * orn +
+    (1 + spt + obj
+     # + grv
+     + orn + spt:orn || subj),
+  data = kkl, REML = FALSE
+)
+
+anova(kkl_no_grv, kkl_zcp_6)
+```
+
+El ajuste empeora: χ²(1) = `r lrt_chisq(reduced = kkl_no_grv, full = kkl_zcp_6)`, *p* `r lrt_p(reduced = kkl_no_grv, full = kkl_zcp_6)`. La varianza se queda.
+
+## 4
+
+**4 de 6.** `spt`. La siguiente.
+
+```{r}
+#| label: kkl-step3-varcorr-4
+#| class-output: [hl-row, row-subj-1]
+
+VarCorr(kkl_zcp_6)
+```
+
+```{r}
+#| label: kkl-no-spt
+#| cache: true
+#| R.options: !expr 'list(width = 100)'  # con 80, R parte la tabla en dos bloques
+#| class-output: [hl-ok, ok-kkl_zcp_6]
+
+kkl_no_spt <- lmer(
+  lrt ~ 1 + sze * (spt + obj + grv) * orn +
+    (1
+     # + spt
+     + obj + grv + orn + spt:orn || subj),
+  data = kkl, REML = FALSE
+)
+
+anova(kkl_no_spt, kkl_zcp_6)
+```
+
+El ajuste empeora: χ²(1) = `r lrt_chisq(reduced = kkl_no_spt, full = kkl_zcp_6)`, *p* `r lrt_p(reduced = kkl_no_spt, full = kkl_zcp_6)`. La varianza se queda.
+
+## 5
+
+**5 de 6.** `orn`. La pendiente más grande.
+
+```{r}
+#| label: kkl-step3-varcorr-5
+#| class-output: [hl-row, row-subj-4]
+
+VarCorr(kkl_zcp_6)
+```
+
+```{r}
+#| label: kkl-no-orn
+#| cache: true
+#| R.options: !expr 'list(width = 100)'  # con 80, R parte la tabla en dos bloques
+#| class-output: [hl-ok, ok-kkl_zcp_6]
+
+kkl_no_orn <- lmer(
+  lrt ~ 1 + sze * (spt + obj + grv) * orn +
+    (1 + spt + obj + grv
+     # + orn
+     + spt:orn || subj),
+  data = kkl, REML = FALSE
+)
+
+anova(kkl_no_orn, kkl_zcp_6)
+```
+
+El ajuste empeora: χ²(1) = `r lrt_chisq(reduced = kkl_no_orn, full = kkl_zcp_6)`, *p* `r lrt_p(reduced = kkl_no_orn, full = kkl_zcp_6)`. La varianza se queda.
+
+## 6
+
+**6 de 6.** El intercepto. Por último, el intercepto.
+
+```{r}
+#| label: kkl-step3-varcorr-6
+#| class-output: [hl-row, row-subj-0]
+
+VarCorr(kkl_zcp_6)
+```
+
+```{r}
+#| label: kkl-no-int
+#| cache: true
+#| R.options: !expr 'list(width = 100)'  # con 80, R parte la tabla en dos bloques
+#| class-output: [hl-ok, ok-kkl_zcp_6]
+
+# 0 en lugar de 1: sin el intercepto por participante
+kkl_no_int <- lmer(
+  lrt ~ 1 + sze * (spt + obj + grv) * orn +
+    (0 + spt + obj + grv + orn + spt:orn || subj),
+  data = kkl, REML = FALSE
+)
+
+anova(kkl_no_int, kkl_zcp_6)
+```
+
+El ajuste empeora: χ²(1) = `r lrt_chisq(reduced = kkl_no_int, full = kkl_zcp_6)`, *p* `r lrt_p(reduced = kkl_no_int, full = kkl_zcp_6)`. La varianza se queda.
+
+:::::
+
+Ninguna se puede quitar: las seis varianzas se quedan.
+::::::
+
+:::::: {.content-visible when-meta="solucion"}
+# Paso 4. Volver a incluir las correlaciones
+
+```{=html}
+<div class="step-bar" aria-label="Paso actual de la reducción">
+  <div class="step"><b>Paso 1</b><br>Quitar correlaciones y PCA</div>
+  <div class="arrow">&rarr;</div>
+  <div class="step"><b>Paso 2</b><br>Quitar varianzas que valen cero y PCA</div>
+  <div class="arrow">&rarr;</div>
+  <div class="step"><b>Paso 3</b><br>Quitar varianzas no significativas con anova() y PCA</div>
+  <div class="arrow">&rarr;</div>
+  <div class="step current"><b>Paso 4</b><br>Volver a incluir las correlaciones</div>
+  <div class="arrow">&rarr;</div>
+  <div class="step"><b>Paso 5</b><br>Quitar las correlaciones débiles</div>
+  <div class="arrow">&rarr;</div>
+  <div class="step final"><b>Modelo final</b></div>
+</div>
+```
+
+Las seis varianzas son fiables. Ahora se añaden las correlaciones entre ellas, 15 parámetros más.
+
+```{r}
+#| label: kkl-cor-6
+#| class-output: [hl-ok, ok-kkl_cor_6]
+#| cache: true
+
+kkl_cor_6 <- lmer(
+  lrt ~ 1 + sze * (spt + obj + grv) * orn +
+    (1 + spt + obj + grv + orn + spt:orn | subj),
+  data = kkl, REML = FALSE
+)
+
+anova(kkl_zcp_6, kkl_cor_6)
+```
+
+::: {.column-margin}
+::: {data-output-line="50.043"}
+Con las correlaciones el ajuste mejora: χ²(15) = 50,04, *p* < .001. Es el resultado del artículo.
+:::
+:::
+
+```{r}
+#| label: kkl-cor-6-repca
+#| class-output: wide-table
+
+summary(rePCA(kkl_cor_6))
+```
+
+::: {.column-margin}
+::: {data-output-line="Cumulative Proportion"}
+Los seis componentes tienen varianza. Con las correlaciones el modelo no es degenerado.
+:::
+:::
+
+```{r}
+#| label: kkl-cor-6-varcorr
+#| class-output: [hl-cells, cell-obj-all, cell-orn-all, cell-sptorn-all, cell-grv-3]
+
+print(VarCorr(kkl_cor_6), comp = "Std.Dev.", digits = 3)
+```
+
+::: {.column-margin}
+Las mayores son las tres entre el intercepto, `spt` y `grv`.
+
+Las otras doce, resaltadas, son débiles: todas las de `obj`, `orn` y `spt:orn`.
+:::
+::::::
+
+:::::: {.content-visible when-meta="solucion"}
+# Paso 5. Quitar las correlaciones débiles
+
+```{=html}
+<div class="step-bar" aria-label="Paso actual de la reducción">
+  <div class="step"><b>Paso 1</b><br>Quitar correlaciones y PCA</div>
+  <div class="arrow">&rarr;</div>
+  <div class="step"><b>Paso 2</b><br>Quitar varianzas que valen cero y PCA</div>
+  <div class="arrow">&rarr;</div>
+  <div class="step"><b>Paso 3</b><br>Quitar varianzas no significativas con anova() y PCA</div>
+  <div class="arrow">&rarr;</div>
+  <div class="step"><b>Paso 4</b><br>Volver a incluir las correlaciones</div>
+  <div class="arrow">&rarr;</div>
+  <div class="step current"><b>Paso 5</b><br>Quitar las correlaciones débiles</div>
+  <div class="arrow">&rarr;</div>
+  <div class="step final"><b>Modelo final</b></div>
+</div>
+```
+
+Se dejan solo las tres correlaciones entre el intercepto, `spt` y `grv`. Las otras tres varianzas van en términos aparte, sin correlación.
+
+```{r}
+#| label: kkl-final
+#| class-output: [hl-ok, ok-kkl_final]
+#| cache: true
+
+kkl_final <- lmer(
+  lrt ~ 1 + sze * (spt + obj + grv) * orn +
+    (1 + spt + grv | subj) +
+    (0 + obj | subj) +
+    (0 + orn | subj) +
+    (0 + spt:orn | subj),
+  data = kkl, REML = FALSE
+)
+
+anova(kkl_final, kkl_cor_6)
+```
+
+::: {.column-margin}
+::: {data-output-line="8.3946"}
+Quitar 12 correlaciones no empeora el ajuste: χ²(12) = 8,39, *p* = .75. Es el resultado del artículo.
+:::
+:::
+::::::
+
+:::::: {.content-visible when-meta="solucion"}
+# El modelo final
+
+```{=html}
+<div class="step-bar" aria-label="Paso actual de la reducción">
+  <div class="step"><b>Paso 1</b><br>Quitar correlaciones y PCA</div>
+  <div class="arrow">&rarr;</div>
+  <div class="step"><b>Paso 2</b><br>Quitar varianzas que valen cero y PCA</div>
+  <div class="arrow">&rarr;</div>
+  <div class="step"><b>Paso 3</b><br>Quitar varianzas no significativas con anova() y PCA</div>
+  <div class="arrow">&rarr;</div>
+  <div class="step"><b>Paso 4</b><br>Volver a incluir las correlaciones</div>
+  <div class="arrow">&rarr;</div>
+  <div class="step"><b>Paso 5</b><br>Quitar las correlaciones débiles</div>
+  <div class="arrow">&rarr;</div>
+  <div class="step current final"><b>Modelo final</b></div>
+</div>
+```
+
+```{r}
+#| label: kkl-final-summary
+
+summary(kkl_final)
+```
+
+::: {.column-margin}
+::: {data-output-line="Random effects:"}
+**Efectos aleatorios.** Seis varianzas y tres correlaciones: 9 parámetros en lugar de 36.
+
+Quien tiene un tiempo de respuesta más alto tiene un efecto espacial mayor (0,49). Y a mayor efecto espacial, menor efecto de gravitación (-0,58).
+:::
+::: {data-output-line="Fixed effects:"}
+**Efectos fijos.** Las estimaciones son prácticamente las mismas que en el modelo máximo.
+
+**No siempre es así.** Al reducir la parte aleatoria, las conclusiones sobre los efectos fijos pueden cambiar: un efecto puede pasar a ser significativo o dejar de serlo (Bates et al., 2018, p. 12).
+:::
+:::
+
+```{r}
+#| label: kkl-final-grids
+#| echo: false
+#| fig-width: 7.5
+#| fig-height: 3.9
+
+# El modelo máximo y el final, uno al lado del otro. En el final quedan seis
+# varianzas y las correlaciones entre el intercepto, spt y grv.
+draw_grids(
+  cells = bind_rows(
+    grid_cells(effects = kkl_effects, x0 = 4.5, y0 = 0),
+    grid_cells(effects = kkl_effects, x0 = 19.5, y0 = 0, variances = 1:6,
+               correlated = c(1, 2, 4))
+  ),
+  labels = bind_rows(grid_labels(effects = kkl_effects, x0 = 4.5, y0 = 0),
+                     grid_labels(effects = kkl_effects, x0 = 19.5, y0 = 0)),
+  titles = tibble(x = c(4, 19), y = -1.1,
+                  label = c("Modelo máximo: 36 parámetros",
+                            "Modelo final: 9 parámetros"),
+                  bold = TRUE),
+  x_limits = c(0, 29)
+)
+```
+
+## El modelo final frente al máximo
+
+```{r}
+#| label: kkl-final-vs-max
+#| class-output: [hl-ok, ok-kkl_final]
+
+anova(kkl_final, kkl_max_36)
+```
+
+::: {.column-margin}
+::: {data-output-line="12.328"}
+El modelo final no ajusta peor que el máximo, con 27 parámetros menos: χ²(27) = 12,33, *p* = .99.
+
+Los autores avisan de que comparar con este test un modelo degenerado y uno identificado es discutible.
+:::
+:::
+
+Los efectos fijos de los dos modelos, con su intervalo de confianza del 95 %:
+
+```{r}
+#| label: kkl-fixed-figure
+#| echo: false
+#| fig-width: 7
+#| fig-height: 4.6
+
+# Estimación e intervalo de confianza (Wald) de cada efecto fijo en el modelo
+# máximo y en el final: la Figura 5 del artículo, sin los modelos bayesianos
+fixed_effects <- bind_rows(
+  as_tibble(coef(summary(kkl_max_36)), rownames = "term") |>
+    mutate(model = "máximo"),
+  as_tibble(coef(summary(kkl_final)), rownames = "term") |>
+    mutate(model = "final")
+) |>
+  filter(term != "(Intercept)") |>
+  mutate(lower = Estimate - 1.96 * `Std. Error`,
+         upper = Estimate + 1.96 * `Std. Error`,
+         term = fct_rev(fct_inorder(term)))
+
+ggplot(data = fixed_effects,
+       mapping = aes(x = Estimate, y = term, shape = model)) +
+  geom_vline(xintercept = 0, colour = "grey60") +
+  geom_pointrange(mapping = aes(xmin = lower, xmax = upper),
+                  position = position_dodge(width = 0.55), colour = "black",
+                  fill = "white", size = 0.35) +
+  scale_shape_manual(values = c("máximo" = 16, "final" = 21)) +
+  labs(x = "Efecto en log(RT)", y = NULL, shape = "Modelo") +
+  theme_classic(base_size = 11)
+```
+
+::: {.column-margin}
+Las estimaciones son prácticamente las mismas en los dos modelos. Las conclusiones no cambian.
+:::
+
+# Resumen
+
+| Paso | Modelo | Varianzas | Correlaciones | Resultado |
+|---|---|---|---|---|
+| | `kkl_max_36` | 8 | 28 | Degenerado: sobran tres dimensiones |
+| 1 | `kkl_zcp_8` | 8 | 0 | Sigue degenerado |
+| 2 | `kkl_zcp_6` | 6 | 0 | Identificado |
+| 3 | | 6 | 0 | Las seis varianzas se quedan |
+| 4 | `kkl_cor_6` | 6 | 15 | Las correlaciones mejoran el ajuste |
+| 5 | `kkl_final` | 6 | 3 | Sin las 12 correlaciones débiles el ajuste no empeora |
+::::::
+
+:::::: {.content-hidden when-meta="solucion"}
+# Para comprobar
+
+| Paso | Resultado |
+|---|---|
+| 1 | Dos desviaciones típicas valen cero o casi cero: `obj:orn` y `grv:orn`. La proporción acumulada llega a 1 con siete componentes de ocho. |
+| 2 | Quedan seis varianzas. `lmer()` ya no avisa y los seis componentes tienen varianza. |
+| 3 | Ninguna se puede quitar. La más débil es `obj`: χ²(1) = `r lrt_chisq(reduced = kkl_no_obj, full = kkl_zcp_6)`, *p* `r lrt_p(reduced = kkl_no_obj, full = kkl_zcp_6)`. |
+| 4 | Las correlaciones mejoran el ajuste: χ²(15) = `r lrt_chisq(reduced = kkl_zcp_6, full = kkl_cor_6)`, *p* `r lrt_p(reduced = kkl_zcp_6, full = kkl_cor_6)`. Las mayores, las tres entre el intercepto, `spt` y `grv`. |
+| 5 | Quitar las 12 correlaciones débiles no empeora el ajuste: χ²(12) = `r lrt_chisq(reduced = kkl_final, full = kkl_cor_6)`, *p* `r lrt_p(reduced = kkl_final, full = kkl_cor_6)`. |
+| Final | 27 parámetros menos que el máximo, y no ajusta peor: χ²(27) = `r lrt_chisq(reduced = kkl_final, full = kkl_max_36)`, *p* `r lrt_p(reduced = kkl_final, full = kkl_max_36)`. |
+::::::
+
+# Referencias
+
+Bates, D., Kliegl, R., Vasishth, S., y Baayen, H. (2018). *Parsimonious mixed models*. arXiv. <https://arxiv.org/abs/1506.04967>
+
+Kliegl, R., Kuschela, J., y Laubrock, J. (2015). Object orientation and target size modulate the speed of visual attention. Manuscrito no publicado, Universidad de Potsdam.
+
+Kliegl, R., Wei, P., Dambacher, M., Yan, M., y Zhou, X. (2011). Experimental effects and individual differences in linear mixed models: Estimating the relationship between spatial, object, and attraction effects in visual attention. *Frontiers in Psychology, 1*, 238. <https://doi.org/10.3389/fpsyg.2010.00238>
+
+# Session information
+
+```{r}
+#| label: session-info
+#| code-fold: true
+
+sessionInfo()
+```
+
+```{=html}
+<script>
+// Resaltar la doble barra || en el código de los bloques que llevan la
+// opción class-source: hl-double-bar.
+(function () {
+  function highlightBars() {
+    var spans = document.querySelectorAll(".hl-double-bar span.sc");
+    Array.prototype.forEach.call(spans, function (span) {
+      if (span.textContent === "||") { span.classList.add("code-hl"); }
+    });
+  }
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", highlightBars);
+  } else {
+    highlightBars();
+  }
+})();
+</script>
+```
+
+```{=html}
+<script>
+// Resaltar en la salida de consola las líneas que llevan el número clave.
+// Cada línea de la salida va en su propio <span class="pm-line">, la misma
+// estructura que usa el modo presentación.
+// - En las que empiezan por uno de los textos de HIGHLIGHT se resalta (clase
+//   out-hl) desde el principio hasta el primer componente con el que la
+//   proporción acumulada llega a 1.
+// - Una nota al margen con el atributo data-hl="row" resalta entera la línea
+//   de la salida a la que apunta su data-output-line.
+// - Un bloque con class-output: [hl-ok, ok-kb_zcp_4] resalta en verde (clase
+//   out-ok) la fila del modelo kb_zcp_4 en la tabla de anova().
+(function () {
+  var HIGHLIGHT = ["Cumulative Proportion"];
+  function cellKeys(code) {
+    // class-output: [hl-cells, cell-obj-all, cell-grv-3] resalta, en una tabla
+    // de VarCorr(), todas las correlaciones de la fila obj y la tercera de la
+    // fila grv. El nombre de la fila va sin los dos puntos (sptorn = spt:orn)
+    var keys = {};
+    Array.prototype.forEach.call(code.parentElement.classList, function (cls) {
+      var match = /^cell-([a-z]+)-(all|\d+)$/.exec(cls);
+      if (match) { (keys[match[1]] = keys[match[1]] || []).push(match[2]); }
+    });
+    return keys;
+  }
+  function cellNodes(line, wanted) {
+    // la fila: nombre, desviación típica y, después, las correlaciones
+    var row = /^(.*?[A-Za-z:()]+\s+-?\d[\d.]*)((?:\s+-?\d[\d.]*)+)\s*$/.exec(line);
+    var nodes = [document.createTextNode(row[1])];
+    var numbers = /(\s+)(-?\d[\d.]*)/g;
+    var index = 0;
+    var match;
+    while ((match = numbers.exec(row[2])) !== null) {
+      index += 1;
+      nodes.push(document.createTextNode(match[1]));
+      if (wanted.indexOf("all") !== -1 || wanted.indexOf(String(index)) !== -1) {
+        var mark = document.createElement("span");
+        mark.className = "out-hl";
+        mark.textContent = match[2];
+        nodes.push(mark);
+      } else {
+        nodes.push(document.createTextNode(match[2]));
+      }
+    }
+    return nodes;
+  }
+  function okKeys(code) {
+    var keys = [];
+    Array.prototype.forEach.call(code.parentElement.classList, function (cls) {
+      var match = /^ok-(.+)$/.exec(cls);
+      // en la tabla, el nombre va seguido de espacios (en "Models:", de dos puntos)
+      if (match) { keys.push(match[1] + " "); }
+    });
+    return keys;
+  }
+  function capEnd(line) {
+    // posición donde termina el primer número que vale 1 (1.000, 1.0000, 1)
+    var numbers = /\d+(\.\d+)?/g;
+    var match;
+    while ((match = numbers.exec(line)) !== null) {
+      if (parseFloat(match[0]) >= 0.9995) { return match.index + match[0].length; }
+    }
+    return line.length;
+  }
+  function rowKeys(code) {
+    // los textos de las notas con data-hl="row" que siguen a este bloque
+    var keys = [];
+    // dentro de una pestaña no hay notas al margen: la fila se indica con una
+    // clase en la salida (class-output: [hl-row, row-item-5] es la fila item.5)
+    Array.prototype.forEach.call(code.parentElement.classList, function (cls) {
+      var match = /^row-(subj|item)-(\d+)$/.exec(cls);
+      // row-subj-0 es la fila del intercepto
+      if (match) { keys.push(match[2] === "0" ? "(Intercept)" : match[1] + "." + match[2]); }
+    });
+    var cell = code.closest(".cell");
+    var next = cell ? cell.nextElementSibling : null;
+    if (!next || !next.classList.contains("column-container")) { return keys; }
+    return keys.concat(Array.prototype.map.call(
+      next.querySelectorAll('[data-hl="row"][data-output-line]'),
+      function (note) { return note.getAttribute("data-output-line"); }
+    ));
+  }
+  function highlight() {
+    var blocks = document.querySelectorAll("div.cell-output-stdout pre code");
+    Array.prototype.forEach.call(blocks, function (code) {
+      var text = code.textContent;
+      var rows = rowKeys(code);
+      var oks = okKeys(code);
+      var cells = cellKeys(code);
+      var found = rows.length > 0 || oks.length > 0 || Object.keys(cells).length > 0 ||
+        HIGHLIGHT.some(function (key) { return text.indexOf(key) !== -1; });
+      if (!found || code.getAttribute("data-pm-lines")) { return; }
+      var lines = text.split("\n");
+      code.textContent = "";
+      lines.forEach(function (line, i) {
+        var span = document.createElement("span");
+        span.className = "pm-line";
+        var capped = HIGHLIGHT.some(function (key) { return line.indexOf(key) === 0; });
+        var whole = rows.some(function (key) { return line.indexOf(key) !== -1; });
+        var ok = oks.some(function (key) { return line.indexOf(key) === 0; });
+        var name = /^.*?([A-Za-z:()]+)\s+-?\d[\d.]*(?:\s+-?\d[\d.]*)+\s*$/.exec(line);
+        var wanted = name ? cells[name[1].replace(/[^A-Za-z]/g, "").toLowerCase()] : null;
+        if (wanted) {
+          cellNodes(line, wanted).forEach(function (node) { span.appendChild(node); });
+        } else if (capped || whole || ok) {
+          var end = capped ? capEnd(line) : line.length;
+          var inner = document.createElement("span");
+          inner.className = ok ? "out-ok" : "out-hl";
+          inner.textContent = line.slice(0, end);
+          span.className = "pm-line pm-capped";
+          span.appendChild(inner);
+          span.appendChild(document.createTextNode(line.slice(end)));
+        } else {
+          span.textContent = line;
+        }
+        code.appendChild(span);
+        if (i < lines.length - 1) { code.appendChild(document.createTextNode("\n")); }
+      });
+      code.setAttribute("data-pm-lines", "1");
+    });
+  }
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", highlight);
+  } else {
+    highlight();
+  }
+})();
+</script>
+```
+
+```{=html}
+<script>
+// Notas al margen a la altura de la salida que explican.
+// - Por defecto, una nota que va después de un bloque con salida de texto
+//   se coloca a la altura de la primera línea de esa salida (no del código).
+//   Si el bloque solo saca un mensaje (un aviso de lmer), a su altura.
+// - Una nota con el atributo data-output-line="texto" se coloca a la altura
+//   de la línea de la salida que contiene ese texto.
+// - Una nota con el atributo data-code-line="texto" se coloca a la altura de
+//   la línea del código que contiene ese texto.
+// - Una nota con el atributo data-figure-top="0.62" se coloca a esa altura
+//   de la figura anterior (0 = arriba del todo, 1 = abajo del todo).
+// - Una nota con el atributo data-math-row="2" se coloca a la altura de la
+//   fila 2 de la ecuación anterior.
+// Si no hay salida o no encuentra la línea, la nota se queda donde la pone
+// Quarto.
+// La nota se baja con padding-top y no con margin-top: Quarto recoloca las
+// notas al margen por su cuenta y borra el margin-top que encuentra.
+(function () {
+  function textTop(code, text) {
+    var walker = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
+    var node;
+    while ((node = walker.nextNode())) {
+      var start = text === null ? node.nodeValue.search(/\S/) :
+        node.nodeValue.indexOf(text);
+      if (start >= 0) {
+        var range = document.createRange();
+        range.setStart(node, start);
+        range.setEnd(node, start + 1);
+        return range.getBoundingClientRect().top;
+      }
+    }
+    return null;
+  }
+  function moveDown(element, top) {
+    if (top === null) { return; }
+    var delta = top - element.getBoundingClientRect().top;
+    if (delta > 0) { element.style.paddingTop = delta + "px"; }
+  }
+  function alignMarginNotes() {
+    var containers = document.querySelectorAll(".column-margin.column-container");
+    containers.forEach(function (container) {
+      var cell = container.previousElementSibling;
+      var onMath = container.querySelectorAll("[data-math-row]");
+      if (cell && onMath.length) {
+        var rows = cell.querySelectorAll("mjx-mtr");
+        onMath.forEach(function (note) { note.style.paddingTop = "0px"; });
+        onMath.forEach(function (note) {
+          var row = rows[parseInt(note.getAttribute("data-math-row"), 10) - 1];
+          if (row) { moveDown(note, row.getBoundingClientRect().top); }
+        });
+        return;
+      }
+      if (!cell || !cell.classList.contains("cell")) { return; }
+      var onFigure = container.querySelectorAll("[data-figure-top]");
+      var image = cell.querySelector(".cell-output-display img");
+      if (onFigure.length && image) {
+        onFigure.forEach(function (note) { note.style.paddingTop = "0px"; });
+        onFigure.forEach(function (note) {
+          var box = image.getBoundingClientRect();
+          var share = parseFloat(note.getAttribute("data-figure-top"));
+          moveDown(note, box.top + share * box.height);
+        });
+        return;
+      }
+      // la salida de texto del bloque. Si solo hay un mensaje (stderr), el mensaje
+      var code = cell.querySelector(".cell-output-stdout pre code") ||
+        cell.querySelector(".cell-output-stderr pre code");
+      if (!code) { return; }
+      var anchored = container.querySelectorAll(
+        "[data-output-line], [data-code-line]"
+      );
+      var source = cell.querySelector("div.sourceCode pre code");
+      var first = container.firstElementChild;
+      if (first) { first.style.paddingTop = "0px"; }
+      anchored.forEach(function (note) { note.style.paddingTop = "0px"; });
+      if (anchored.length) {
+        anchored.forEach(function (note) {
+          if (note.hasAttribute("data-code-line") && source) {
+            moveDown(note, textTop(source, note.getAttribute("data-code-line")));
+          } else {
+            moveDown(note, textTop(code, note.getAttribute("data-output-line")));
+          }
+        });
+      } else if (first) {
+        moveDown(first, textTop(code, null));
+      }
+    });
+  }
+  window.addEventListener("load", alignMarginNotes);
+  window.addEventListener("resize", alignMarginNotes);
+  // al cambiar de pestaña, las notas de la pestaña nueva se colocan
+  document.addEventListener("shown.bs.tab", alignMarginNotes);
+  if (window.ResizeObserver) {
+    new ResizeObserver(alignMarginNotes).observe(document.body);
+  }
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(alignMarginNotes);
+  }
+  // las ecuaciones se dibujan un poco después de cargar la página
+  [500, 1500, 3000].forEach(function (wait) {
+    window.setTimeout(alignMarginNotes, wait);
+  });
+  // Quarto baja por su cuenta (con margin-top) las notas que se pisarían con
+  // la anterior, a veces después de que este script las haya colocado. Si ese
+  // margen cambia, las notas se colocan otra vez.
+  if (window.MutationObserver) {
+    var lastMargins = "";
+    var pending = null;
+    new MutationObserver(function () {
+      var margins = Array.prototype.map.call(
+        document.querySelectorAll(".column-margin.column-container > *"),
+        function (el) { return el.style.marginTop; }
+      ).join("|");
+      if (margins === lastMargins) { return; }
+      lastMargins = margins;
+      window.clearTimeout(pending);
+      pending = window.setTimeout(alignMarginNotes, 60);
+    }).observe(document.body, {
+      subtree: true, attributes: true, attributeFilter: ["style"]
+    });
+  }
+})();
+</script>
+```
+
+```{=html}
+<style>
+/* Modo presentación: lo que todavía no se ha revelado queda en fantasma */
+.pm-step { transition: opacity 0.25s ease; }
+.pm-ghost { opacity: 0.21; }
+/* la parte de la salida, del código o de la ecuación de la que habla la nota
+   que se acaba de revelar */
+.pm-hl { background-color: #fff1b8; color: #b22222; }
+mjx-mtr.pm-hl { color: inherit; }
+#pm-badge {
+  position: fixed; right: 14px; bottom: 12px; z-index: 2000;
+  font-size: 0.75rem; color: #666666; background: rgba(255, 255, 255, 0.9);
+  border: 1px solid #dddddd; border-radius: 4px; padding: 3px 9px;
+}
+</style>
+<script>
+// Modo presentación. Tecla P: activar o salir. Con el modo activo, todo lo
+// que queda por debajo se ve en fantasma (21 %) y cada pulsación de la
+// flecha derecha (o la barra espaciadora) revela el paso siguiente; la
+// flecha izquierda vuelve atrás. Un paso es un párrafo, un punto de una
+// lista, un bloque de código, su salida o una figura. Los títulos aparecen
+// con el primer paso de su sección.
+// Las notas al margen: una nota sin ancla aparece con lo que explica. Una
+// nota anclada (a una línea de la salida, a una fila de una ecuación o a una
+// altura de una figura) es un paso propio y, al aparecer, se resalta la
+// parte de la que habla. Una nota anclada a una línea del código aparece con
+// el código, con esa línea resaltada.
+// Sin activar, el documento se ve entero.
+(function () {
+  var steps = [];       // cada paso: los elementos que se revelan juntos
+  var pending = [];     // títulos que esperan al paso siguiente
+  var index = 0;        // cuántos pasos están revelados
+  var codeStep = null;  // el paso del último bloque de código
+  var active = false;
+  var badge = null;
+  var ANCHORS = "[data-output-line], [data-code-line], [data-figure-top], " +
+    "[data-math-row]";
+
+  function addStep(element) {
+    var group = pending.concat([element]);
+    pending = [];
+    group.forEach(function (el) { el.classList.add("pm-step"); });
+    steps.push(group);
+  }
+  function visit(el) {
+    var tag = el.tagName;
+    if (tag === "SCRIPT" || tag === "STYLE" || el.id === "title-block-header") {
+      return;
+    }
+    if (tag === "SECTION" || el.classList.contains("content-visible") ||
+        el.classList.contains("content-hidden")) {
+      Array.prototype.forEach.call(el.children, visit);
+    } else if (/^H[1-6]$/.test(tag)) {
+      pending.push(el);
+    } else if (el.classList.contains("cell")) {
+      // el código y cada salida, por separado
+      Array.prototype.forEach.call(el.children, function (child) {
+        addStep(child);
+        if (child.querySelector("pre.sourceCode")) {
+          codeStep = steps.length - 1;
+        }
+      });
+    } else if (tag === "UL" || tag === "OL") {
+      Array.prototype.forEach.call(el.children, addStep);
+    } else if (el.classList.contains("column-margin")) {
+      if (!steps.length || pending.length) {
+        addStep(el);
+        return;
+      }
+      var anchored = el.querySelectorAll(ANCHORS);
+      if (!anchored.length) {
+        // nota sin ancla: aparece con lo que explica
+        el.classList.add("pm-step");
+        steps[steps.length - 1].push(el);
+        return;
+      }
+      Array.prototype.forEach.call(anchored, function (note) {
+        note.classList.add("pm-step");
+        if (note.hasAttribute("data-code-line") && codeStep !== null) {
+          steps[codeStep].push(note);
+        } else {
+          steps.push([note]);
+        }
+      });
+    } else if (el.classList.contains("panel-tabset")) {
+      // pestañas: la barra de pestañas es un paso y, después, el contenido de
+      // cada pestaña, paso a paso
+      Array.prototype.forEach.call(el.children, function (child) {
+        if (child.classList.contains("tab-content")) {
+          Array.prototype.forEach.call(child.children, function (pane) {
+            Array.prototype.forEach.call(pane.children, visit);
+          });
+        } else {
+          addStep(child);
+        }
+      });
+    } else {
+      addStep(el);
+    }
+  }
+  function collect() {
+    var root = document.getElementById("quarto-document-content");
+    if (!root) { return; }
+    Array.prototype.forEach.call(root.children, visit);
+    if (pending.length) { addStep(pending.pop()); }
+  }
+
+  // ---- que resaltar con cada nota anclada ---------------------------------
+  function annotated(note) {
+    var container = note.closest(".column-container");
+    return container ? container.previousElementSibling : null;
+  }
+  function outputLines(note) {
+    var cell = annotated(note);
+    var code = cell ? cell.querySelector(".cell-output-stdout pre code") : null;
+    if (!code) { return []; }
+    if (!code.getAttribute("data-pm-lines")) {
+      // una vez: cada línea de la salida en su propio span
+      var lines = code.textContent.split("\n");
+      code.textContent = "";
+      lines.forEach(function (line, i) {
+        var span = document.createElement("span");
+        span.className = "pm-line";
+        span.textContent = line;
+        code.appendChild(span);
+        if (i < lines.length - 1) {
+          code.appendChild(document.createTextNode("\n"));
+        }
+      });
+      code.setAttribute("data-pm-lines", "1");
+    }
+    var spans = code.querySelectorAll(".pm-line");
+    var text = note.getAttribute("data-output-line");
+    var start = -1;
+    for (var i = 0; i < spans.length; i += 1) {
+      if (spans[i].textContent.indexOf(text) >= 0) { start = i; break; }
+    }
+    if (start < 0) { return []; }
+    // la línea y las que siguen, hasta una línea en blanco o una de guiones
+    var found = [spans[start]];
+    for (var j = start + 1; j < spans.length; j += 1) {
+      var line = spans[j].textContent;
+      if (line.trim() === "" || line.indexOf("---") === 0) { break; }
+      found.push(spans[j]);
+    }
+    return found;
+  }
+  function codeLine(note) {
+    var cell = annotated(note);
+    var source = cell ? cell.querySelector("div.sourceCode pre code") : null;
+    if (!source) { return []; }
+    var text = note.getAttribute("data-code-line");
+    var walker = document.createTreeWalker(source, NodeFilter.SHOW_TEXT);
+    var node;
+    while ((node = walker.nextNode())) {
+      if (node.nodeValue.indexOf(text) >= 0) {
+        var line = node.parentElement.closest("span[id^='cb']");
+        return line ? [line] : [];
+      }
+    }
+    return [];
+  }
+  function mathRow(note) {
+    var block = annotated(note);
+    var rows = block ? block.querySelectorAll("mjx-mtr") : [];
+    var row = rows[parseInt(note.getAttribute("data-math-row"), 10) - 1];
+    return row ? [row] : [];
+  }
+  function highlight() {
+    Array.prototype.forEach.call(
+      document.querySelectorAll(".pm-hl"),
+      function (el) { el.classList.remove("pm-hl"); }
+    );
+    if (!active || index === 0) { return; }
+    steps[index - 1].forEach(function (el) {
+      var targets = [];
+      if (el.hasAttribute("data-output-line")) {
+        targets = outputLines(el);
+      } else if (el.hasAttribute("data-code-line")) {
+        targets = codeLine(el);
+      } else if (el.hasAttribute("data-math-row")) {
+        targets = mathRow(el);
+      }
+      targets.forEach(function (target) { target.classList.add("pm-hl"); });
+    });
+  }
+
+  function render() {
+    steps.forEach(function (group, i) {
+      group.forEach(function (el) {
+        el.classList.toggle("pm-ghost", active && i >= index);
+      });
+    });
+    highlight();
+    if (badge) { badge.style.display = active ? "block" : "none"; }
+  }
+  function bringIntoView(group) {
+    var box = group[group.length - 1].getBoundingClientRect();
+    var top = group[0].getBoundingClientRect().top;
+    if (box.bottom > window.innerHeight * 0.85 || top < 70) {
+      window.scrollTo({
+        top: window.scrollY + top - window.innerHeight * 0.25,
+        behavior: "smooth"
+      });
+    }
+  }
+  function start() {
+    // lo que ya queda por encima de la ventana se da por revelado
+    index = 0;
+    while (index < steps.length &&
+           steps[index][0].getBoundingClientRect().top < 100) {
+      index += 1;
+    }
+    active = true;
+    render();
+  }
+  function showTab(el) {
+    // si el paso está en una pestaña que no se ve, se cambia a esa pestaña
+    var pane = el.closest(".tab-pane");
+    if (!pane || pane.classList.contains("active")) { return; }
+    var link = document.querySelector('[data-bs-target="#' + pane.id + '"]') ||
+      document.querySelector('a[href="#' + pane.id + '"]');
+    if (link) { link.click(); }
+  }
+  function move(delta) {
+    var next = Math.max(0, Math.min(steps.length, index + delta));
+    if (next === index) { return; }
+    index = next;
+    render();
+    if (index > 0) {
+      showTab(steps[index - 1][0]);
+      bringIntoView(steps[index - 1]);
+    }
+  }
+  document.addEventListener("keydown", function (event) {
+    var target = event.target;
+    if (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) { return; }
+    if (event.metaKey || event.ctrlKey || event.altKey) { return; }
+    if (event.key === "p" || event.key === "P") {
+      if (active) { active = false; render(); } else { start(); }
+      return;
+    }
+    if (!active) { return; }
+    if (event.key === "ArrowRight" || event.key === " " ||
+        event.key === "PageDown") {
+      event.preventDefault();
+      move(1);
+    } else if (event.key === "ArrowLeft" || event.key === "PageUp") {
+      event.preventDefault();
+      move(-1);
+    } else if (event.key === "Escape") {
+      active = false;
+      render();
+    } else if (event.key === "F5" || event.key === "b" || event.key === ".") {
+      // botones de un mando de presentación (iniciar, pantalla en negro):
+      // con el modo activo no hacen nada, para no recargar la página
+      event.preventDefault();
+    }
+  });
+  window.addEventListener("load", function () {
+    collect();
+    badge = document.createElement("div");
+    badge.id = "pm-badge";
+    badge.textContent = "Modo presentación: → avanzar, ← volver, P salir";
+    badge.style.display = "none";
+    document.body.appendChild(badge);
+  });
+})();
+</script>
+```

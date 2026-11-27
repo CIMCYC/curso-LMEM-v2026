@@ -1,0 +1,222 @@
+---
+title: "Repaso con la tarea de decisión léxica (versión resuelta)"
+abstract: |
+  El repaso del Día 1 con los datos de la tarea de decisión léxica de la clase: codificar la frecuencia de la palabra, interceptos variables por participante y por palabra, pendientes variables por participante, la reducción de los efectos aleatorios (el modelo sin la correlación), el test de razón de verosimilitudes para el efecto fijo con la misma estructura aleatoria en los dos modelos y los supuestos del modelo final.
+author: "Filip Andras — CIMCYC, Universidad de Granada"
+date: today
+lang: es
+format:
+  html:
+    theme: cosmo
+    toc: true
+    toc-location: left
+    embed-resources: true
+    include-in-header:
+      - text: |
+          <style>
+          /* no horizontal scrollbar on wide console output (required) */
+          pre, pre code { white-space: pre-wrap; word-wrap: break-word; }
+          </style>
+execute:
+  warning: false
+  message: false
+---
+
+# Antes de empezar
+
+Abre antes el proyecto `exercises.Rproj`: `here()` busca los datos desde ahí. Ejecuta este bloque primero: carga los paquetes.
+
+```{r}
+#| label: setup
+
+# install.packages(c("tidyverse", "here", "lme4", "performance", "see"))
+library(tidyverse)
+library(here)    # rutas desde la raíz del proyecto (exercises.Rproj)
+library(lme4)    # lmer(), el modelo lineal mixto
+
+options(scipen = 999, width = 80)  # sin notación científica
+```
+
+# Los datos
+
+Una fila por ensayo: solo palabras, solo aciertos, sin anticipaciones ni tiempos extremos. `participante` es la etiqueta anónima de cada persona, `estimulo` la palabra, `frecuencia_palabra` es alta o baja y `RT` es el tiempo de respuesta en ms.
+
+```{r}
+#| label: ldt-data
+
+ldt <- read_csv(file = here("data", "processed_data", "ldt_rt.csv"),
+                show_col_types = FALSE)
+
+print(ldt)
+```
+
+# Ejercicio 1. Codificar la frecuencia: *deviation coding* (-0.5 / +0.5)
+
+Crea en `ldt` la columna `frecuencia_dev`, con -0.5 para la frecuencia alta y +0.5 para la baja. Comprueba la codificación con una tabla de `frecuencia_palabra` por `frecuencia_dev`.
+
+```{r}
+#| label: ex1-coding
+
+# Frecuencia alta = -0.5 y frecuencia baja = +0.5. Así el intercepto del
+# modelo es el RT medio de las dos frecuencias y la pendiente, la diferencia
+# entre baja y alta.
+ldt <- ldt |>
+  mutate(frecuencia_dev = if_else(frecuencia_palabra == "alta", -0.5, 0.5))
+
+# Comprobar la codificación: alta con -0.5 y baja con 0.5
+xtabs(~ frecuencia_palabra + frecuencia_dev, data = ldt)
+```
+
+# Ejercicio 2. Interceptos variables por participante y por palabra
+
+Ajusta un modelo mixto del RT en función de `frecuencia_dev`, con un intercepto variable por participante y otro por palabra (`estimulo`). Guárdalo en `ldt_model` y mira su `summary()`.
+
+¿Qué significan el intercepto y la pendiente? ¿Dónde hay más variabilidad: entre participantes, entre palabras o en los residuos?
+
+```{r}
+#| label: ex2-intercepts
+
+# Dos factores aleatorios cruzados: participante y palabra. Es un modelo para
+ldt_model <- lmer(RT ~ 1 + frecuencia_dev +
+                    (1 | participante) +
+                    (1 | estimulo),
+                  data = ldt)
+
+summary(ldt_model)
+
+# El RT medio es de 606 ms y las palabras de frecuencia baja se responden
+# 63 ms más despacio que las de frecuencia alta. Hay más variabilidad entre
+# participantes (68 ms) que entre palabras (30 ms), y la mayor parte está en
+# los residuos (102 ms).
+```
+
+# Ejercicio 3. Pendientes variables de la frecuencia por participante
+
+Añade al modelo del paso previo una pendiente variable de `frecuencia_dev` por participante. Guárdalo en `ldt_model_slopes` y mira su `summary()`.
+
+¿Cuántos parámetros tienen ahora los participantes en la parte aleatoria? ¿Cuánto vale la correlación? ¿Sale algún aviso al ajustar el modelo?
+
+```{r}
+#| label: ex3-slopes
+#| message: true
+
+# Como el modelo de pendientes de sleepstudy: cada participante tiene su
+# propio efecto de la frecuencia. Por palabra no se puede: cada palabra tiene
+# una sola frecuencia.
+# lmer() avisa: boundary (singular) fit.
+ldt_model_slopes <- lmer(RT ~ 1 + frecuencia_dev +
+                           (1 + frecuencia_dev | participante) +
+                           (1 | estimulo),
+                         data = ldt)
+
+summary(ldt_model_slopes)
+
+# Los participantes tienen ahora tres parámetros: la desviación típica de los
+# interceptos (69 ms), la de las pendientes (20 ms) y la correlación entre
+# las dos, que sale 1.00.
+
+# El modelo es degenerado: los datos no sostienen esa estructura aleatoria.
+# Antes de contrastar el efecto fijo hay que reducirla.
+```
+
+¿Y por palabra? ¿Se puede añadir también una pendiente variable de `frecuencia_dev` por palabra, `(1 + frecuencia_dev | estimulo)`? ¿Por qué?
+
+```{r}
+#| label: ex3-item-slopes
+#| message: true
+
+# No se puede. La frecuencia es una propiedad de la palabra: cada palabra
+# tiene una sola frecuencia, así que dentro de una palabra el efecto de la
+# frecuencia no puede variar. Solo hay pendiente que estimar si la variable
+# cambia dentro de la unidad.
+
+# lmer() no lo impide: ajusta el modelo y solo avisa de que es degenerado
+# (boundary (singular) fit).
+ldt_item_slopes <- lmer(RT ~ 1 + frecuencia_dev +
+                          (1 | participante) +
+                          (1 + frecuencia_dev | estimulo),
+                        data = ldt)
+
+summary(ldt_item_slopes)
+
+# Qué pendientes se pueden poner lo decide el diseño
+```
+
+# Ejercicio 4. Reducir los efectos aleatorios: quitar la correlación
+
+El modelo del paso previo es degenerado: la correlación entre interceptos y pendientes sale 1.00. Antes de contrastar el efecto fijo hay que reducir los efectos aleatorios.
+
+Ajusta el mismo modelo sin la correlación, con la doble barra: `(1 + frecuencia_dev || participante)`. Guárdalo en `ldt_zcp_ml` y mira su `summary()`.
+
+¿Sigue saliendo el aviso? El modelo más completo que no es degenerado es el modelo final.
+
+```{r}
+#| label: ex4-zcp
+#| message: true
+
+# El mismo modelo del paso previo, sin la correlación. La doble barra ||
+# ajusta las mismas varianzas sin la correlación entre ellas: los
+# participantes tienen dos parámetros, la desviación típica de los
+# interceptos y la de las pendientes.
+ldt_zcp_ml <- lmer(RT ~ 1 + frecuencia_dev +
+                     (1 + frecuencia_dev || participante) +
+                     (1 | estimulo),
+                   data = ldt)
+
+summary(ldt_zcp_ml)
+
+# lmer() ya no avisa.
+```
+
+# Ejercicio 5. El p-valor de la frecuencia
+
+La regla: los dos modelos llevan la misma estructura aleatoria, la que ha quedado en el ejercicio 4. Los dos se ajustan con `REML = FALSE`. Vuelve a ajustar así el completo (`ldt_zcp_ml`) y ajusta el nulo, sin la frecuencia como efecto fijo (`ldt_null_ml`). Compáralos con `anova()`.
+
+¿En cuántos parámetros se diferencian? ¿Es significativo el efecto de la frecuencia?
+
+```{r}
+#| label: ex5-lrt
+
+# La regla: los dos modelos llevan la misma estructura aleatoria, la que ha
+# quedado en el ejercicio 4: (1 + frecuencia_dev || participante) +
+# (1 | estimulo).
+
+# Los dos se ajustan con REML = FALSE.
+ldt_zcp_ml <- lmer(RT ~ 1 + frecuencia_dev +
+                     (1 + frecuencia_dev || participante) +
+                     (1 | estimulo),
+                   data = ldt, REML = FALSE)
+
+ldt_null_ml <- lmer(RT ~ 1 +
+                      (1 + frecuencia_dev || participante) +
+                      (1 | estimulo),
+                    data = ldt, REML = FALSE)
+
+# Likelihood Ratio Test (LRT)
+anova(ldt_null_ml, ldt_zcp_ml)
+
+# La diferencia entre los dos modelos es un parámetro, el efecto fijo de la
+# frecuencia. Es significativo: chi2(1) = 24.41, p < .001.
+```
+
+# Ejercicio 6. Comprobar supuestos
+
+Comprueba los supuestos del modelo final (`ldt_zcp_ml`) con `performance::check_model()`.
+
+
+```{r}
+#| label: ex6-check-model
+#| fig-width: 10
+#| fig-height: 11
+
+performance::check_model(ldt_zcp_ml)
+```
+
+# Session information
+
+```{r}
+#| label: session-info
+#| code-fold: true
+
+sessionInfo()
+```
