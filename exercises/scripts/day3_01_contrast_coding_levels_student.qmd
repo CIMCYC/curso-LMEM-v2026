@@ -1,0 +1,256 @@
+---
+title: "Codificación de contrastes: ejercicios 1"
+abstract: |
+  Un factor con cuatro niveles, el momento de la evaluación en una terapia, con datos clínicos simulados: *treatment*, *sum* y *repeated*, y las comparaciones por pares con `afex::mixed()` y `emmeans`.
+author: "Tu nombre"
+date: today
+lang: es
+format:
+  html:
+    theme: cosmo
+    toc: true
+    toc-location: left
+    embed-resources: true
+    include-in-header:
+      - text: |
+          <style>
+          /* no horizontal scrollbar on wide console output (required) */
+          pre, pre code { white-space: pre-wrap; word-wrap: break-word; }
+          </style>
+execute:
+  warning: false
+  message: false
+---
+
+# Antes de empezar
+
+Abre antes el proyecto `exercises.Rproj`: `here()` busca los archivos desde ahí. Ejecuta este bloque primero: carga los paquetes. Escribe tu código donde pone `TU_CODIGO_AQUI`.
+
+```{r}
+#| label: setup
+
+# install.packages(c("tidyverse", "lmerTest", "MASS", "afex", "emmeans"))
+library(tidyverse)
+library(here)      # rutas desde la raíz del proyecto (exercises.Rproj)
+library(lmerTest)  # lmer() con p-valores para los efectos fijos
+library(emmeans)   # medias del modelo y comparaciones por pares
+
+options(scipen = 999, width = 80)  # sin notación científica
+
+# Si no está abierto el proyecto exercises.Rproj, here() apunta a otra carpeta y no encuentra el script de los datos.
+if (!file.exists(here("exercises.Rproj"))) {
+  stop("Abre el proyecto exercises.Rproj (carpeta exercises) y vuelve a ejecutar el bloque.")
+}
+```
+
+# Los datos
+
+Sesenta pacientes con depresión reciben una terapia. Se les evalúa cuatro veces con el BDI-II, de 0 a 63 puntos: antes de la terapia (`pre`), al terminar (`post`) y en dos seguimientos, a los 3 y a los 6 meses. Como en un estudio real, algunos pacientes dejan de venir y faltan sus últimas evaluaciones. Todos tienen el pre y al menos una evaluación posterior. Los datos son simulados.
+
+```{r}
+#| label: terapia-data
+
+# Los datos se simulan en el script day3_00_simulate_data.R.
+# source() lo ejecuta entero y deja los datos en data_terapia.
+source(here("scripts", "day3_00_simulate_data.R"))
+```
+
+
+```{r}
+glimpse(data_terapia)
+```
+
+```{r}
+# Cuántos pacientes quedan en cada momento
+data_terapia |>
+  count(momento)
+```
+
+# Ejercicio 1. Las medias
+
+Calcula la media y la desviación típica del BDI en cada momento.
+
+```{r}
+#| label: solved-means
+
+data_terapia |>
+  summarise(media             = mean(bdi),
+            desviacion_tipica = sd(bdi),
+            .by = momento)
+
+# La puntuación baja unos 10 puntos al terminar la terapia y después sube poco a poco.
+```
+
+# Ejercicio 2. El orden de los niveles
+
+En los datos, `momento` es un texto. Conviértelo en factor con `factor()` y mira sus niveles con `levels()`.
+
+¿En qué orden están? ¿Cuál sería el nivel de referencia?
+
+```{r}
+#| label: ex2-levels-default
+
+# TU_CODIGO_AQUI
+```
+
+Pon los niveles en su orden: `pre`, `post`, `3 meses` y `6 meses`. Se hace con el argumento `levels` de `factor()`.
+
+```{r}
+#| label: ex2-levels-order
+
+# TU_CODIGO_AQUI
+```
+
+Comprueba el orden con `levels()`.
+
+```{r}
+#| label: ex2-levels-check
+
+# TU_CODIGO_AQUI
+```
+
+# Ejercicio 3. *Treatment*: la codificación por defecto
+
+El modelo de partida, con la codificación por defecto. El código ya está. En los ejercicios siguientes solo cambian los contrastes.
+
+Primero, la matriz de contrastes de `momento`. ¿Puedes intuir, a partir de los números, qué compara cada coeficiente?
+
+```{r}
+#| label: given-treatment-matrix
+
+contrasts(data_terapia$momento)
+```
+
+Después, el modelo con un intercepto variable por paciente, `bdi_treatment`. ¿Sale algún aviso de convergencia o de ajuste singular?
+
+```{r}
+#| label: given-treatment-model
+#| message: true
+
+bdi_treatment <- lmer(bdi ~ 1 + momento +
+                        (1 | paciente),
+                      data = data_terapia)
+```
+
+Mira su `summary()`.
+
+¿Qué es el intercepto? ¿Qué compara cada coeficiente?
+
+```{r}
+#| label: given-treatment
+
+summary(bdi_treatment)
+```
+
+# Ejercicio 4. *Sum*
+
+Pon en `momento` los contrastes `contr.sum(4)`.
+
+```{r}
+#| label: ex4-sum-set
+
+# TU_CODIGO_AQUI
+```
+
+Mira la matriz con `contrasts()`. ¿Puedes intuir, a partir de los números, qué compara cada coeficiente?
+
+```{r}
+#| label: ex4-sum-matrix
+
+# TU_CODIGO_AQUI
+```
+
+Ajusta el mismo modelo y guárdalo en `bdi_sum`. ¿Sale algún aviso de convergencia o de ajuste singular?
+
+```{r}
+#| label: ex4-sum-model
+#| message: true
+
+# TU_CODIGO_AQUI
+```
+
+Mira su `summary()`.
+
+¿Qué es ahora el intercepto? ¿Qué momento se queda sin comparar?
+
+```{r}
+#| label: ex4-sum
+
+# TU_CODIGO_AQUI
+```
+
+# Ejercicio 5. *Repeated*: cada momento con el anterior
+
+Pon en `momento` los contrastes `MASS::contr.sdif(4)`.
+
+```{r}
+#| label: ex5-sdif-set
+
+# TU_CODIGO_AQUI
+```
+
+Mira la matriz con `contrasts()`. ¿Puedes intuir, a partir de los números, qué compara cada coeficiente?
+
+```{r}
+#| label: ex5-sdif-matrix
+
+# TU_CODIGO_AQUI
+```
+
+Ajusta el mismo modelo y guárdalo en `bdi_sdif`. ¿Sale algún aviso de convergencia o de ajuste singular?
+
+```{r}
+#| label: ex5-sdif-model
+#| message: true
+
+# TU_CODIGO_AQUI
+```
+
+Mira su `summary()`.
+
+¿Hay recaída entre el final de la terapia y los 3 meses? ¿Y entre los 3 y los 6 meses?
+
+```{r}
+#| label: ex5-sdif
+
+# TU_CODIGO_AQUI
+```
+
+# Ejercicio 6. El test global y las comparaciones por pares
+
+Haz el test global de `momento` con `afex::mixed()` y `method = "LRT"`. Guárdalo en `bdi_afex`.
+
+```{r}
+#| label: ex6-afex
+
+# TU_CODIGO_AQUI
+```
+
+Mira la tabla.
+
+¿Qué dice el test? ¿Dice entre qué momentos está la diferencia?
+
+```{r}
+#| label: ex6-afex-table
+
+# TU_CODIGO_AQUI
+```
+
+Compara todos los momentos entre sí con `emmeans()` y `pairwise ~ momento`, a partir de `bdi_treatment`.
+
+¿Entre qué momentos hay diferencias?
+
+```{r}
+#| label: ex6-pairwise
+
+# TU_CODIGO_AQUI
+```
+
+# Session information
+
+```{r}
+#| label: session-info
+#| code-fold: true
+
+sessionInfo()
+```

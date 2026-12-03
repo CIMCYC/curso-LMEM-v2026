@@ -40,12 +40,13 @@ slides/*.pptx
 exercises/scripts/*.html
 
 # --- lexical decision task: only the export of the class of 13 Nov 2026 and
-# the clean data made from it (ldt_rt.csv) are published; the pilot and any
+# the clean data made from it (ldt_rt.csv, ldt_accuracy.csv) are published; the pilot and any
 # other processed data stay local ---
 exercises/data/raw_data/jatos_results_*.txt
 !exercises/data/raw_data/jatos_results_20261113134704.txt
 exercises/data/processed_data/*
 !exercises/data/processed_data/ldt_rt.csv
+!exercises/data/processed_data/ldt_accuracy.csv
 
 # --- data that the scripts download themselves (Brown, 2021, from OSF) ---
 exercises/data/raw_data/rt_dummy_data.csv

@@ -1,0 +1,77 @@
+<div id="bernoulli-widget" class="bnw" data-b0="B0_FROM_R" data-b1="B1_FROM_R">
+  <div class="bnw-row">
+    <label class="bnw-name" for="bnw-dose">dosis (mg)</label>
+    <input id="bnw-dose" type="range" min="0" max="40" step="1" value="20">
+    <span class="bnw-value" id="bnw-dose-value">20 mg</span>
+  </div>
+  <div class="bnw-panels">
+    <!-- left: the straight line of the model, in log-odds. The point is the dose of the slider -->
+    <svg class="bnw-panel" viewBox="0 0 250 250" role="img" aria-label="Log-odds de alivio según la dosis">
+      <text class="bnw-title bnw-red" x="147" y="16" text-anchor="middle" id="bnw-logit-title">log-odds = 0.46</text>
+      <path id="bnw-line" class="bnw-curve" d=""/>
+      <line id="bnw-logit-drop" class="bnw-dash" x1="0" y1="0" x2="0" y2="0"/>
+      <line id="bnw-logit-across" class="bnw-dash" x1="0" y1="0" x2="0" y2="0"/>
+      <circle id="bnw-logit-point" class="bnw-point" cx="0" cy="0" r="4.5"/>
+      <g class="bnw-axis">
+        <line x1="50" y1="30" x2="50" y2="200"/>
+        <line x1="50" y1="200" x2="244" y2="200"/>
+        <g id="bnw-ticks-logit"></g>
+      </g>
+      <text class="bnw-axis-title" x="147" y="241" text-anchor="middle">Dosis (mg)</text>
+      <text class="bnw-axis-title" x="14" y="115" text-anchor="middle" transform="rotate(-90 14 115)">Log-odds de alivio</text>
+    </svg>
+    <!-- centre: the same line after the logistic function, in probability -->
+    <svg class="bnw-panel" viewBox="0 0 250 250" role="img" aria-label="Probabilidad de alivio según la dosis">
+      <text class="bnw-title bnw-red" x="147" y="16" text-anchor="middle" id="bnw-p-title">p = 0.61</text>
+      <path id="bnw-curve" class="bnw-curve" d=""/>
+      <line id="bnw-drop" class="bnw-dash" x1="0" y1="0" x2="0" y2="0"/>
+      <line id="bnw-across" class="bnw-dash" x1="0" y1="0" x2="0" y2="0"/>
+      <circle id="bnw-point" class="bnw-point" cx="0" cy="0" r="4.5"/>
+      <g class="bnw-axis">
+        <line x1="50" y1="30" x2="50" y2="200"/>
+        <line x1="50" y1="200" x2="244" y2="200"/>
+        <g id="bnw-ticks-prob"></g>
+      </g>
+      <text class="bnw-axis-title" x="147" y="241" text-anchor="middle">Dosis (mg)</text>
+      <text class="bnw-axis-title" x="14" y="115" text-anchor="middle" transform="rotate(-90 14 115)">Probabilidad de alivio</text>
+    </svg>
+    <!-- right: the Bernoulli with the p of that dose. The bar of the 1 is as high as the point -->
+    <svg class="bnw-panel" viewBox="0 0 250 250" role="img" aria-label="Distribución de Bernoulli con esa probabilidad">
+      <text class="bnw-title" x="147" y="16" text-anchor="middle">y ~ Bernoulli(<tspan class="bnw-red" id="bnw-p-notation">0.61</tspan>)</text>
+      <line id="bnw-bar0" class="bnw-bar" x1="0" y1="0" x2="0" y2="0"/>
+      <line id="bnw-bar1" class="bnw-bar bnw-bar-red" x1="0" y1="0" x2="0" y2="0"/>
+      <text id="bnw-label0" class="bnw-label" x="0" y="0" text-anchor="middle">0.39</text>
+      <text id="bnw-label1" class="bnw-label bnw-red" x="0" y="0" text-anchor="middle">0.61</text>
+      <g class="bnw-axis">
+        <line x1="50" y1="30" x2="50" y2="200"/>
+        <line x1="50" y1="200" x2="244" y2="200"/>
+        <g id="bnw-ticks-outcome"></g>
+      </g>
+      <text class="bnw-axis-title" x="147" y="241" text-anchor="middle">Alivio</text>
+      <text class="bnw-axis-title" x="14" y="115" text-anchor="middle" transform="rotate(-90 14 115)">Probabilidad</text>
+    </svg>
+  </div>
+  <style>
+    .bnw { margin: 0.8em 0 1.2em 0; }
+    .bnw-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.9em; margin-bottom: 0.4em; }
+    .bnw-name { width: 6.5em; margin: 0; }
+    .bnw input[type=range] { width: 230px; accent-color: #555555; }
+    .bnw-value { min-width: 4em; font-variant-numeric: tabular-nums; }
+    .bnw-panels { display: flex; gap: 0; }
+    .bnw-panel { flex: 1 1 0; min-width: 0; height: auto; }
+    /* the look of the three-panel ggplot figures of the document (theme_classic) */
+    .bnw-panel text { font-family: Helvetica, Arial, sans-serif; fill: #000000; }
+    .bnw-axis line { stroke: #000000; stroke-width: 1.2; }
+    .bnw-axis text { font-size: 12px; fill: #4d4d4d; }
+    .bnw-axis-title { font-size: 14.5px; }
+    .bnw-title { font-size: 14.5px; }
+    .bnw-curve { fill: none; stroke: #000000; stroke-width: 2.4; stroke-linejoin: round; }
+    .bnw-dash { stroke: #c0392b; stroke-width: 1.2; stroke-dasharray: 5 3.5; }
+    .bnw-point { fill: #c0392b; }
+    .bnw-bar { stroke: #000000; stroke-width: 3.5; }
+    .bnw-bar-red { stroke: #c0392b; }
+    .bnw-label { font-size: 13px; font-style: italic; }
+    .bnw-panel text.bnw-red, .bnw-panel tspan.bnw-red { fill: #c0392b; }
+  </style>
+  <!-- JS: the document inserts bernoulli_widget.js here, inside the div -->
+</div>

@@ -1,0 +1,1132 @@
+---
+title: "3.3 · Codificación de contrastes: qué compara cada coeficiente"
+subtitle: "Schad, Vasishth, Hohenstein y Kliegl (2020)"
+abstract: |
+  La matriz de contrastes no enseña la comparación: la que sí la enseña sale de su inversa generalizada.
+author: "Filip Andras — CIMCYC, Universidad de Granada"
+date: today
+date-format: "D MMMM YYYY"
+lang: es
+format:
+  html:
+    theme: cosmo
+    toc: true
+    toc-location: left
+    toc-depth: 3
+    embed-resources: true
+    code-fold: false     # tutorial: el código se muestra siempre
+    code-tools: true
+    fig-format: retina   # 2x para pantallas HiDPI; cada figura se muestra a su tamaño de diseño
+    grid:
+      body-width: 780px     # ~85 caracteres de prosa; 80 de código sin partir
+      sidebar-width: 220px
+      margin-width: 400px   # figuras al margen (Tufte)
+    include-in-header:
+      - text: |
+          <style>
+          /* no horizontal scrollbar on wide console output (required) */
+          pre, pre code { white-space: pre-wrap; word-wrap: break-word; }
+          /* a note anchored to one row of the output: no gap below it, so the next note can sit on the next row */
+          .column-margin [data-output-line] p { margin-bottom: 0; }
+          /* rendered output (results/console): grey left edge. Code chunks left unstyled. */
+          div.cell-output, div.cell-output-stdout {
+            border-left: 4px solid #bdbdbd;
+            border-radius: 4px;
+            background-color: #fcfcfc;
+            padding-left: 0.6em;
+            margin-top: 0.3em;
+          }
+          /* figures: no box (Tufte-like margin figures) */
+          div.cell-output-display { border-left: none; background-color: transparent; padding-left: 0; }
+          /* margin notes: space between paragraphs (Quarto removes it by default) */
+          .column-margin.column-container p { margin-bottom: 0.7em; }
+          .column-margin.column-container p:last-child { margin-bottom: 0; }
+          /* contrast matrices on a soft salmon background, hypothesis matrices on a soft aquamarine one */
+          .contrast-matrix div.cell-output-stdout { background-color: rgba(250, 128, 114, 0.2); }
+          .hypothesis-matrix div.cell-output-stdout { background-color: rgba(64, 200, 170, 0.2); }
+          /* an output table a little too wide for the text column: slightly smaller font, so no row breaks */
+          div.cell-output pre.wide-table { font-size: 0.84em; }
+          /* two matrices side by side, with a double arrow between them */
+          .matrix-pair { display: flex; align-items: center; justify-content: center; margin: 1.4em 0 1.2em 0; }
+          /* what is inside shrinks until it fits the text column: --fit is set by the script at the end of the document */
+          .matrix-pair .matrix-box { flex: 0 0 auto; font-size: calc(1em * var(--fit, 1)); }
+          /* a matrix never breaks its rows, also in a narrow window */
+          .matrix-pair pre, .matrix-pair pre code { white-space: pre; font-size: 0.82em; }
+          .matrix-pair .matrix-box > p { font-weight: 600; text-align: center; margin-bottom: 0.2em; }
+          .matrix-pair .matrix-arrow { flex: 0 0 auto; margin: 0 0.7em; text-align: center; color: #555555; line-height: 1.2;
+                                       font-size: calc(0.85em * var(--fit, 1)); }
+          .matrix-pair .matrix-arrow p { margin-bottom: 0; }
+          .matrix-pair .matrix-arrow .arrow { display: block; font-size: 3em; line-height: 0.9; color: #333333; }
+          /* comments inside code chunks: green */
+          code span.co { color: #2e7d32 !important; }
+          </style>
+execute:
+  echo: true
+  warning: false
+  message: false
+---
+
+```{r}
+#| label: setup
+
+# install.packages(c("tidyverse", "lmerTest", "MASS"))
+library(tidyverse)
+library(lmerTest)  # lmer() con p-valores para los efectos fijos
+
+options(scipen = 999, width = 120)
+```
+
+```{r}
+#| label: figure-helpers
+#| include: false
+
+red <- "#C0392B"
+
+# The dose figure (one grey line per patient, the mean with each dose in
+# black) with the comparisons of a coding on top: the intercept (dashed line,
+# labelled on the right axis) and one red arrow per coefficient, from the
+# value it starts at to the mean it reaches
+draw_dose_comparisons <- function(intercept, at, from, to) {
+  # the label sits beside the middle of its arrow. A short arrow has no room
+  # there (the label would lie on the dashed line): its label goes past the tip
+  arrows <- tibble(x = at + 0.2, from = as.numeric(from), to = as.numeric(to),
+                   label = sprintf("%+.1f", to - from)) |>
+    mutate(y_label = if_else(abs(to - from) < 6,
+                             to + 4 * sign(to - from),
+                             (from + to) / 2))
+  ggplot(data = data_analgesia,
+         mapping = aes(x = as.integer(dosis), y = dolor)) +
+    geom_line(mapping = aes(group = paciente), colour = "grey80",
+              linewidth = 0.3) +
+    geom_hline(yintercept = intercept, linetype = "dashed",
+               colour = "grey35") +
+    stat_summary(fun = mean, geom = "point", size = 4) +
+    geom_segment(data = arrows, inherit.aes = FALSE,
+                 mapping = aes(x = x, xend = x, y = from, yend = to),
+                 colour = red, linewidth = 0.7,
+                 arrow = arrow(length = unit(0.08, "inches"))) +
+    geom_text(data = arrows, inherit.aes = FALSE,
+              mapping = aes(x = x + 0.07, y = y_label, label = label),
+              hjust = 0, colour = red, fontface = "italic", size = 4.2) +
+    scale_x_continuous(breaks = 1:4, labels = levels(data_analgesia$dosis),
+                       limits = c(0.7, 4.75)) +
+    scale_y_continuous(sec.axis = dup_axis(
+      breaks = intercept, name = NULL,
+      labels = paste0("intercepto\n= ", sprintf("%.1f", intercept))
+    )) +
+    labs(x = "Dosis", y = "Dolor (0-100)") +
+    theme_classic(base_size = 14) +
+    theme(axis.text.y.right  = element_text(colour = red, face = "italic",
+                                            size = 11, lineheight = 0.9),
+          axis.ticks.y.right = element_blank(),
+          axis.line.y.right  = element_blank())
+}
+```
+
+Tercera parte del tutorial de Schad, Vasishth, Hohenstein y Kliegl (2020). Lo que no se ve a simple vista: qué compara de verdad cada coeficiente.
+
+# De las hipótesis a la matriz de contrastes
+
+Schad et al. (2020, pp. 12-14) llegan a la matriz de contrastes en cuatro pasos. El ejemplo son los contrastes *repeated* con la dosis del ensayo de la segunda parte, un factor de cuatro niveles: comparar cada dosis con la anterior. Es un ejemplo didáctico para derivar la matriz de contrastes a partir de las hipótesis. Los mismos pasos servirán para hacer contrastes a medida, *custom contrasts*.
+
+```{r}
+#| label: analgesia-data
+#| code-fold: true
+
+set.seed(42)
+
+# Cada paciente tiene su propio nivel de dolor: se aparta de la media con una
+# desviación típica de 12 puntos
+pacientes <- tibble(paciente            = sprintf("pac%02d", 1:40),
+                    desviacion_paciente = rnorm(n = 40, mean = 0, sd = 12))
+
+# Cada paciente pasa por las cuatro dosis. El dolor medio con cada una es 60,
+# 46, 40 y 52: baja hasta los 20 mg y vuelve a subir con 40 mg. Cada medida
+# lleva un ruido con desviación típica de 8 puntos
+niveles_dosis <- c("placebo", "10 mg", "20 mg", "40 mg")
+
+data_analgesia <- expand_grid(paciente = pacientes$paciente,
+                              dosis    = niveles_dosis) |>
+  left_join(pacientes, by = "paciente") |>
+  mutate(media_dosis = case_when(dosis == "placebo" ~ 60,
+                                 dosis == "10 mg"   ~ 46,
+                                 dosis == "20 mg"   ~ 40,
+                                 dosis == "40 mg"   ~ 52),
+         dolor    = round(media_dosis + desviacion_paciente +
+                            rnorm(n = n(), mean = 0, sd = 8)),
+         dolor    = pmax(dolor, 0),  # la escala no baja de 0
+         dosis    = factor(dosis, levels = niveles_dosis),
+         dosis_mg = replace_na(as.numeric(str_extract(dosis, "[0-9]+")), 0)) |>
+  select(paciente, dosis, dosis_mg, dolor)
+```
+
+```{r}
+#| label: analgesia-figure
+#| code-fold: true
+#| fig-width: 5.5
+#| fig-height: 3.4
+
+# En gris, una línea por paciente. En negro, la media con cada dosis
+ggplot(data = data_analgesia, mapping = aes(x = dosis, y = dolor)) +
+  geom_line(mapping = aes(group = paciente), colour = "grey80",
+            linewidth = 0.3) +
+  stat_summary(fun = mean, geom = "point", size = 4) +
+  stat_summary(mapping = aes(group = 1), fun = mean, geom = "line",
+               linewidth = 1) +
+  labs(x = "Dosis", y = "Dolor (0-100)") +
+  theme_classic(base_size = 14)
+```
+
+::: {.column-margin}
+En gris, cada paciente. En negro, la media con cada dosis. El dolor baja hasta los 20 mg y vuelve a subir con 40 mg: una U.
+:::
+
+```{r}
+#| label: sdif-question
+#| classes: contrast-matrix
+
+# La matriz de contrastes de repeated, escrita con fracciones
+MASS::fractions(MASS::contr.sdif(4))
+```
+
+::: {.callout-warning appearance="simple"}
+¿Por qué estos números?
+:::
+
+## Paso 1: escribir las hipótesis
+
+Tres hipótesis nulas, una por comparación. En cada una, la media con cada dosis lleva un peso.
+
+$$
+\begin{aligned}
+H_0\ (\text{10 mg} - \text{placebo}): \quad -1 \cdot \mu_{\text{placebo}} + 1 \cdot \mu_{\text{10 mg}} + 0 \cdot \mu_{\text{20 mg}} + 0 \cdot \mu_{\text{40 mg}} &= 0 \\[0.3em]
+H_0\ (\text{20 mg} - \text{10 mg}): \quad \phantom{-}0 \cdot \mu_{\text{placebo}} - 1 \cdot \mu_{\text{10 mg}} + 1 \cdot \mu_{\text{20 mg}} + 0 \cdot \mu_{\text{40 mg}} &= 0 \\[0.3em]
+H_0\ (\text{40 mg} - \text{20 mg}): \quad \phantom{-}0 \cdot \mu_{\text{placebo}} + 0 \cdot \mu_{\text{10 mg}} - 1 \cdot \mu_{\text{20 mg}} + 1 \cdot \mu_{\text{40 mg}} &= 0
+\end{aligned}
+$$
+
+::::: {.column-margin}
+::: {data-math-row="1"}
+La primera hipótesis: la media con 10 mg menos la media con placebo es 0. Las medias con 20 y 40 mg llevan peso 0 y no entran.
+:::
+:::::
+
+## Paso 2: pasar los pesos a la matriz de hipótesis
+
+```{r}
+#| label: hypothesis-matrix
+#| classes: hypothesis-matrix
+
+# Una fila por hipótesis y una columna por dosis: los pesos del paso 1
+hipotesis_repeated <- rbind(c(-1, +1,  0,  0),
+                            c( 0, -1, +1,  0),
+                            c( 0,  0, -1, +1))
+
+# Los nombres de las hipótesis y de las dosis
+rownames(hipotesis_repeated) <- c("10vsPlacebo", "20vs10", "40vs20")
+colnames(hipotesis_repeated) <- levels(data_analgesia$dosis)
+
+hipotesis_repeated
+```
+
+::: {.callout-note}
+Esta es la matriz de hipótesis, *hypothesis matrix* en Schad et al. (2020). `10vsPlacebo` es 10 mg frente a placebo.
+
+No lleva la hipótesis del intercepto. No hace falta con contrastes centrados, como estos: cada columna de la matriz de contrastes suma 0 y la matriz sale igual con esa fila o sin ella. Con contrastes no centrados, como *treatment*, sí hay que ponerla (Schad et al., 2020, p. 18).
+:::
+
+## Paso 3: la inversa generalizada da la matriz de contrastes
+
+:::: {.matrix-pair}
+::: {.matrix-box}
+Matriz de hipótesis
+
+```{r}
+#| label: repeated-pair-hypotheses
+#| classes: hypothesis-matrix
+#| echo: false
+
+hipotesis_repeated
+```
+:::
+
+::: {.matrix-arrow}
+inversa generalizada [⇔]{.arrow}
+:::
+
+::: {.matrix-box}
+Matriz de contrastes
+
+```{r}
+#| label: repeated-pair-contrasts
+#| classes: contrast-matrix
+#| echo: false
+
+# The scheme comes before the chunk that shows how to get the contrast
+# matrix, so it is computed here too
+scheme_contrasts <- MASS::ginv(hipotesis_repeated)
+dimnames(scheme_contrasts) <- list(colnames(hipotesis_repeated),
+                                   rownames(hipotesis_repeated))
+MASS::fractions(scheme_contrasts)
+```
+:::
+::::
+
+```{r}
+#| label: hypothesis-to-contrasts
+#| classes: contrast-matrix
+
+# ginv(), del paquete MASS: de la matriz de hipótesis a la de contrastes
+contrastes_repeated <- MASS::ginv(hipotesis_repeated)
+
+# Los nombres: cada fila es una dosis y cada columna, una hipótesis
+dimnames(contrastes_repeated) <- list(colnames(hipotesis_repeated),
+                                      rownames(hipotesis_repeated))
+
+MASS::fractions(contrastes_repeated)
+```
+
+::: {.column-margin}
+Esta es la matriz de contrastes, *contrast matrix*: la que se le da a R. Ya no se parece a las hipótesis del paso 1.
+:::
+
+### Sanity check
+
+```{r}
+#| label: same-as-sdif
+#| classes: contrast-matrix
+
+# Es la misma matriz que da MASS::contr.sdif()
+MASS::fractions(MASS::contr.sdif(4))
+```
+
+## Paso 4: asignar los contrastes y ajustar el modelo
+
+```{r}
+#| label: custom-repeated-model
+
+contrasts(data_analgesia$dosis) <- contrastes_repeated
+
+dolor_custom <- lmer(dolor ~ 1 + dosis +
+                       (1 | paciente),
+                     data = data_analgesia)
+
+summary(dolor_custom)
+```
+
+::::: {.column-margin}
+::: {data-output-line="(Intercept)  "}
+**Intercepto**, `r round(fixef(dolor_custom)[["(Intercept)"]], 1)`: la media de las cuatro medias.
+:::
+
+::: {data-output-line="dosis10vsPlacebo"}
+**`dosis10vsPlacebo`**, `r round(fixef(dolor_custom)[["dosis10vsPlacebo"]], 1)`: 10 mg menos placebo.
+:::
+
+::: {data-output-line="dosis20vs10"}
+**`dosis20vs10`**, `r round(fixef(dolor_custom)[["dosis20vs10"]], 1)`: 20 mg menos 10 mg.
+:::
+
+::: {data-output-line="dosis40vs20"}
+**`dosis40vs20`**, `r round(fixef(dolor_custom)[["dosis40vs20"]], 1)`: 40 mg menos 20 mg.
+:::
+
+Cada coeficiente es la diferencia que se escribió en su hipótesis.
+:::::
+
+Los cuatro pasos sirven para cualquier conjunto de hipótesis. Así se construyen también los contrastes a medida (Schad et al., 2020).
+
+# Con *treatment*
+
+```{r}
+#| label: treatment-figure
+#| echo: false
+#| fig-width: 6.2
+#| fig-height: 3.4
+
+# The mean with each dose
+dose_means <- tapply(data_analgesia$dolor, data_analgesia$dosis, mean)
+
+# Intercept: the mean with placebo. One arrow per dose, from placebo to it
+draw_dose_comparisons(intercept = dose_means[[1]], at = 2:4,
+                      from = rep(dose_means[[1]], times = 3),
+                      to = dose_means[2:4])
+```
+
+::: {.column-margin}
+La línea discontinua es el intercepto: la media con placebo. Cada flecha roja es una comparación: una dosis menos placebo.
+:::
+
+## Paso 1: escribir las hipótesis
+
+Cuatro hipótesis nulas: la del intercepto y una por comparación.
+
+$$
+\begin{aligned}
+H_0\ (\text{intercepto}): \quad \phantom{-}1 \cdot \mu_{\text{placebo}} + 0 \cdot \mu_{\text{10 mg}} + 0 \cdot \mu_{\text{20 mg}} + 0 \cdot \mu_{\text{40 mg}} &= 0 \\[0.3em]
+H_0\ (\text{10 mg} - \text{placebo}): \quad -1 \cdot \mu_{\text{placebo}} + 1 \cdot \mu_{\text{10 mg}} + 0 \cdot \mu_{\text{20 mg}} + 0 \cdot \mu_{\text{40 mg}} &= 0 \\[0.3em]
+H_0\ (\text{20 mg} - \text{placebo}): \quad -1 \cdot \mu_{\text{placebo}} + 0 \cdot \mu_{\text{10 mg}} + 1 \cdot \mu_{\text{20 mg}} + 0 \cdot \mu_{\text{40 mg}} &= 0 \\[0.3em]
+H_0\ (\text{40 mg} - \text{placebo}): \quad -1 \cdot \mu_{\text{placebo}} + 0 \cdot \mu_{\text{10 mg}} + 0 \cdot \mu_{\text{20 mg}} + 1 \cdot \mu_{\text{40 mg}} &= 0
+\end{aligned}
+$$
+
+::::: {.column-margin}
+::: {data-math-row="1"}
+La hipótesis del intercepto: la media con placebo es 0. Con *treatment* hay que ponerla.
+:::
+:::::
+
+## Paso 2: pasar los pesos a la matriz de hipótesis
+
+```{r}
+#| label: treatment-hypotheses
+#| classes: hypothesis-matrix
+
+# Una fila por hipótesis y una columna por dosis: los pesos del paso 1
+hipotesis_treatment <- rbind(c(+1,  0,  0,  0),
+                             c(-1, +1,  0,  0),
+                             c(-1,  0, +1,  0),
+                             c(-1,  0,  0, +1))
+
+# Los nombres de las hipótesis y de las dosis
+rownames(hipotesis_treatment) <- c("Intercepto", "10vsPlacebo",
+                                   "20vsPlacebo", "40vsPlacebo")
+colnames(hipotesis_treatment) <- levels(data_analgesia$dosis)
+
+hipotesis_treatment
+```
+
+## Paso 3: la inversa generalizada da la matriz de contrastes
+
+:::: {.matrix-pair}
+::: {.matrix-box}
+Matriz de hipótesis
+
+```{r}
+#| label: treatment-pair-hypotheses
+#| classes: hypothesis-matrix
+#| echo: false
+
+hipotesis_treatment
+```
+:::
+
+::: {.matrix-arrow}
+inversa generalizada [⇔]{.arrow}
+:::
+
+::: {.matrix-box}
+Matriz de contrastes
+
+```{r}
+#| label: treatment-pair-contrasts
+#| classes: contrast-matrix
+#| echo: false
+
+# The scheme comes before the chunk that shows how to get the contrast
+# matrix, so it is computed here too
+scheme_contrasts <- MASS::ginv(hipotesis_treatment)
+dimnames(scheme_contrasts) <- list(colnames(hipotesis_treatment),
+                                   rownames(hipotesis_treatment))
+MASS::fractions(scheme_contrasts)
+```
+:::
+::::
+
+```{r}
+#| label: treatment-contrasts
+#| classes: contrast-matrix
+
+# ginv(), del paquete MASS: de la matriz de hipótesis a la de contrastes
+contrastes_treatment <- MASS::ginv(hipotesis_treatment)
+
+# Los nombres: cada fila es una dosis y cada columna, una hipótesis
+dimnames(contrastes_treatment) <- list(colnames(hipotesis_treatment),
+                                       rownames(hipotesis_treatment))
+
+MASS::fractions(contrastes_treatment)
+```
+
+::: {.column-margin}
+En la matriz de contrastes la columna `10vsPlacebo` solo tiene un 1, en la fila de 10 mg. Parece que el coeficiente es la media con 10 mg.
+
+En la de hipótesis se ve lo que es: -1 para placebo y +1 para 10 mg. El intercepto es solo placebo.
+:::
+
+### Sanity check
+
+```{r}
+#| label: same-as-treatment
+#| classes: contrast-matrix
+
+# Sin la columna del intercepto, es la de contr.treatment()
+contr.treatment(4)
+```
+
+## Paso 4: asignar los contrastes y ajustar el modelo
+
+```{r}
+#| label: custom-treatment-model
+
+# La columna del intercepto no se asigna: el modelo ya lleva el suyo
+contrasts(data_analgesia$dosis) <- contrastes_treatment[, 2:4]
+
+dolor_treatment <- lmer(dolor ~ 1 + dosis +
+                          (1 | paciente),
+                        data = data_analgesia)
+
+summary(dolor_treatment)
+```
+
+::::: {.column-margin}
+::: {data-output-line="(Intercept)  "}
+**Intercepto**, `r sprintf("%.1f", fixef(dolor_treatment)[["(Intercept)"]])`: la media con placebo.
+:::
+
+::: {data-output-line="dosis10vsPlacebo"}
+**`dosis10vsPlacebo`**, `r sprintf("%.1f", fixef(dolor_treatment)[["dosis10vsPlacebo"]])`: 10 mg menos placebo.
+:::
+
+::: {data-output-line="dosis20vsPlacebo"}
+**`dosis20vsPlacebo`**, `r sprintf("%.1f", fixef(dolor_treatment)[["dosis20vsPlacebo"]])`: 20 mg menos placebo.
+:::
+
+::: {data-output-line="dosis40vsPlacebo"}
+**`dosis40vsPlacebo`**, `r sprintf("%.1f", fixef(dolor_treatment)[["dosis40vsPlacebo"]])`: 40 mg menos placebo.
+:::
+
+Cada coeficiente es la diferencia que se escribió en su hipótesis.
+:::::
+
+# Con *sum*
+
+```{r}
+#| label: sum-figure
+#| echo: false
+#| fig-width: 6.2
+#| fig-height: 3.4
+
+# Intercept: the mean of the four means. One arrow per dose that has a
+# coefficient, from that mean to the mean with the dose. 40 mg has none
+draw_dose_comparisons(intercept = mean(dose_means), at = 1:3,
+                      from = rep(mean(dose_means), times = 3),
+                      to = dose_means[1:3])
+```
+
+::: {.column-margin}
+La línea discontinua es el intercepto: la media de las cuatro dosis. Cada flecha roja es una comparación: una dosis menos esa media. La dosis de 40 mg se queda sin comparación.
+:::
+
+## Paso 1: escribir las hipótesis
+
+La primera comparación dice que la media con placebo es igual a la media de las cuatro dosis. Se pasa todo a un lado y salen los pesos (Schad et al., 2020, p. 10).
+
+$$
+\begin{aligned}
+&\mu_{\text{placebo}} = \frac{\mu_{\text{placebo}} + \mu_{\text{10 mg}} + \mu_{\text{20 mg}} + \mu_{\text{40 mg}}}{4} \\[0.6em]
+&\mu_{\text{placebo}} - \frac{\mu_{\text{placebo}} + \mu_{\text{10 mg}} + \mu_{\text{20 mg}} + \mu_{\text{40 mg}}}{4} = 0 \\[0.6em]
+&\tfrac{3}{4} \cdot \mu_{\text{placebo}} - \tfrac{1}{4} \cdot \mu_{\text{10 mg}} - \tfrac{1}{4} \cdot \mu_{\text{20 mg}} - \tfrac{1}{4} \cdot \mu_{\text{40 mg}} = 0
+\end{aligned}
+$$
+
+::::: {.column-margin}
+::: {data-math-row="3"}
+Los pesos: 3/4 para placebo y -1/4 para cada una de las otras dosis.
+:::
+:::::
+
+Cuatro hipótesis nulas: la del intercepto y una por comparación.
+
+$$
+\begin{aligned}
+H_0\ (\text{intercepto}): \quad \phantom{-}\tfrac{1}{4} \cdot \mu_{\text{placebo}} + \tfrac{1}{4} \cdot \mu_{\text{10 mg}} + \tfrac{1}{4} \cdot \mu_{\text{20 mg}} + \tfrac{1}{4} \cdot \mu_{\text{40 mg}} &= 0 \\[0.5em]
+H_0\ (\text{placebo} - \text{media}): \quad \phantom{-}\tfrac{3}{4} \cdot \mu_{\text{placebo}} - \tfrac{1}{4} \cdot \mu_{\text{10 mg}} - \tfrac{1}{4} \cdot \mu_{\text{20 mg}} - \tfrac{1}{4} \cdot \mu_{\text{40 mg}} &= 0 \\[0.5em]
+H_0\ (\text{10 mg} - \text{media}): \quad -\tfrac{1}{4} \cdot \mu_{\text{placebo}} + \tfrac{3}{4} \cdot \mu_{\text{10 mg}} - \tfrac{1}{4} \cdot \mu_{\text{20 mg}} - \tfrac{1}{4} \cdot \mu_{\text{40 mg}} &= 0 \\[0.5em]
+H_0\ (\text{20 mg} - \text{media}): \quad -\tfrac{1}{4} \cdot \mu_{\text{placebo}} - \tfrac{1}{4} \cdot \mu_{\text{10 mg}} + \tfrac{3}{4} \cdot \mu_{\text{20 mg}} - \tfrac{1}{4} \cdot \mu_{\text{40 mg}} &= 0
+\end{aligned}
+$$
+
+## Paso 2: pasar los pesos a la matriz de hipótesis
+
+```{r}
+#| label: sum-hypotheses
+#| classes: hypothesis-matrix
+
+# Una fila por hipótesis y una columna por dosis: los pesos del paso 1
+hipotesis_sum <- rbind(c( 1/4,  1/4,  1/4,  1/4),
+                       c( 3/4, -1/4, -1/4, -1/4),
+                       c(-1/4,  3/4, -1/4, -1/4),
+                       c(-1/4, -1/4,  3/4, -1/4))
+
+# Los nombres de las hipótesis y de las dosis
+rownames(hipotesis_sum) <- c("Intercepto", "PlacebovsMedia",
+                             "10vsMedia", "20vsMedia")
+colnames(hipotesis_sum) <- levels(data_analgesia$dosis)
+
+MASS::fractions(hipotesis_sum)
+```
+
+## Paso 3: la inversa generalizada da la matriz de contrastes
+
+:::: {.matrix-pair}
+::: {.matrix-box}
+Matriz de hipótesis
+
+```{r}
+#| label: sum-pair-hypotheses
+#| classes: hypothesis-matrix
+#| echo: false
+
+MASS::fractions(hipotesis_sum)
+```
+:::
+
+::: {.matrix-arrow}
+inversa generalizada [⇔]{.arrow}
+:::
+
+::: {.matrix-box}
+Matriz de contrastes
+
+```{r}
+#| label: sum-pair-contrasts
+#| classes: contrast-matrix
+#| echo: false
+
+# The scheme comes before the chunk that shows how to get the contrast
+# matrix, so it is computed here too
+scheme_contrasts <- MASS::ginv(hipotesis_sum)
+dimnames(scheme_contrasts) <- list(colnames(hipotesis_sum),
+                                   rownames(hipotesis_sum))
+MASS::fractions(scheme_contrasts)
+```
+:::
+::::
+
+```{r}
+#| label: sum-contrasts
+#| classes: contrast-matrix
+
+# ginv(), del paquete MASS: de la matriz de hipótesis a la de contrastes
+contrastes_sum <- MASS::ginv(hipotesis_sum)
+
+# Los nombres: cada fila es una dosis y cada columna, una hipótesis
+dimnames(contrastes_sum) <- list(colnames(hipotesis_sum),
+                                 rownames(hipotesis_sum))
+
+MASS::fractions(contrastes_sum)
+```
+
+::: {.column-margin}
+En la matriz de contrastes la columna `PlacebovsMedia` compara, a simple vista, placebo con 40 mg.
+
+En la de hipótesis se ve lo que es: 3/4 de placebo menos 1/4 de cada una de las otras dosis. Es placebo menos la media de las cuatro.
+:::
+
+### Sanity check
+
+```{r}
+#| label: same-as-sum
+#| classes: contrast-matrix
+
+# Sin la columna del intercepto, es la de contr.sum()
+contr.sum(4)
+```
+
+## Paso 4: asignar los contrastes y ajustar el modelo
+
+```{r}
+#| label: custom-sum-model
+#| class-output: wide-table
+
+# La columna del intercepto no se asigna: el modelo ya lleva el suyo
+contrasts(data_analgesia$dosis) <- contrastes_sum[, 2:4]
+
+dolor_sum <- lmer(dolor ~ 1 + dosis +
+                    (1 | paciente),
+                  data = data_analgesia)
+
+summary(dolor_sum)
+```
+
+::::: {.column-margin}
+::: {data-output-line="(Intercept)  "}
+**Intercepto**, `r sprintf("%.1f", fixef(dolor_sum)[["(Intercept)"]])`: la media de las cuatro medias.
+:::
+
+::: {data-output-line="dosisPlacebovsMedia"}
+**`dosisPlacebovsMedia`**, `r sprintf("%.1f", fixef(dolor_sum)[["dosisPlacebovsMedia"]])`: placebo menos la media de las cuatro.
+:::
+
+::: {data-output-line="dosis10vsMedia"}
+**`dosis10vsMedia`**, `r sprintf("%.1f", fixef(dolor_sum)[["dosis10vsMedia"]])`: 10 mg menos la media de las cuatro.
+:::
+
+::: {data-output-line="dosis20vsMedia"}
+**`dosis20vsMedia`**, `r sprintf("%.1f", fixef(dolor_sum)[["dosis20vsMedia"]])`: 20 mg menos la media de las cuatro.
+:::
+
+Cada coeficiente es la diferencia que se escribió en su hipótesis.
+:::::
+
+# Resumen
+
+| Si la pregunta es | Codificación |
+|---|---|
+| ¿Se diferencia cada condición de un control? | *Treatment*, con el control como referencia |
+| ¿Se aparta cada condición de la media general? | *Sum* |
+| ¿Cambia algo de un nivel al siguiente? | *Repeated*, `MASS::contr.sdif()` |
+| ¿Se diferencia cada nivel de los anteriores juntos? | *Helmert* |
+| ¿Qué forma tiene la tendencia? | Polinómica, o el predictor como número con `I(x^2)` |
+| ¿Entre qué niveles hay diferencias, sin una pregunta previa? | `afex::mixed()` y `emmeans` |
+
+# Referencias
+
+Schad, D. J., Vasishth, S., Hohenstein, S., & Kliegl, R. (2020). How to capitalize on a priori contrasts in linear (mixed) models: A tutorial. *Journal of Memory and Language, 110*, 104038. <https://doi.org/10.1016/j.jml.2019.104038>
+
+# Session information
+
+```{r}
+#| label: session-info
+#| code-fold: true
+
+sessionInfo()
+```
+
+```{=html}
+<script>
+// Esquemas de dos matrices: si no caben en el ancho de la columna de texto,
+// lo de dentro se encoge hasta que cabe (variable --fit).
+(function () {
+  function fitMatrixPairs() {
+    Array.prototype.forEach.call(document.querySelectorAll(".matrix-pair"), function (pair) {
+      pair.style.setProperty("--fit", "1");
+      var pairStyle = window.getComputedStyle(pair);
+      var room = pair.clientWidth - parseFloat(pairStyle.paddingLeft) - parseFloat(pairStyle.paddingRight);
+      var need = 0;
+      Array.prototype.forEach.call(pair.children, function (child) {
+        var childStyle = window.getComputedStyle(child);
+        need += child.getBoundingClientRect().width +
+          parseFloat(childStyle.marginLeft) + parseFloat(childStyle.marginRight);
+      });
+      if (need > room) {
+        pair.style.setProperty("--fit", (0.985 * room / need).toFixed(3));
+      }
+    });
+  }
+  window.addEventListener("load", fitMatrixPairs);
+  window.addEventListener("resize", fitMatrixPairs);
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(fitMatrixPairs);
+  }
+})();
+</script>
+```
+
+```{=html}
+<script>
+// Notas al margen a la altura de la salida que explican.
+// - Por defecto, una nota que va después de un bloque con salida de texto
+//   se coloca a la altura de la primera línea de esa salida (no del código).
+// - Una nota con el atributo data-output-line="texto" se coloca a la altura
+//   de la línea de la salida que contiene ese texto.
+// - Una nota con el atributo data-code-line="texto" se coloca a la altura de
+//   la línea del código que contiene ese texto.
+// - Una nota con el atributo data-figure-top="0.62" se coloca a esa altura
+//   de la figura anterior (0 = arriba del todo, 1 = abajo del todo).
+// - Una nota con el atributo data-math-row="2" se coloca a la altura de la
+//   fila 2 de la ecuación anterior.
+// Si no hay salida o no encuentra la línea, la nota se queda donde la pone
+// Quarto.
+// La nota se baja con padding-top y no con margin-top: Quarto recoloca las
+// notas al margen por su cuenta y borra el margin-top que encuentra.
+(function () {
+  function textTop(code, text) {
+    var walker = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
+    var node;
+    while ((node = walker.nextNode())) {
+      var start = text === null ? node.nodeValue.search(/\S/) :
+        node.nodeValue.indexOf(text);
+      if (start >= 0) {
+        var range = document.createRange();
+        range.setStart(node, start);
+        range.setEnd(node, start + 1);
+        return range.getBoundingClientRect().top;
+      }
+    }
+    return null;
+  }
+  function moveDown(element, top) {
+    if (top === null) { return; }
+    var delta = top - element.getBoundingClientRect().top;
+    if (delta > 0) { element.style.paddingTop = delta + "px"; }
+  }
+  function alignMarginNotes() {
+    var containers = document.querySelectorAll(".column-margin.column-container");
+    containers.forEach(function (container) {
+      var cell = container.previousElementSibling;
+      var onMath = container.querySelectorAll("[data-math-row]");
+      if (cell && onMath.length) {
+        var rows = cell.querySelectorAll("mjx-mtr");
+        onMath.forEach(function (note) { note.style.paddingTop = "0px"; });
+        onMath.forEach(function (note) {
+          var row = rows[parseInt(note.getAttribute("data-math-row"), 10) - 1];
+          if (row) { moveDown(note, row.getBoundingClientRect().top); }
+        });
+        return;
+      }
+      if (!cell || !cell.classList.contains("cell")) { return; }
+      var onFigure = container.querySelectorAll("[data-figure-top]");
+      var image = cell.querySelector(".cell-output-display img");
+      if (onFigure.length && image) {
+        onFigure.forEach(function (note) { note.style.paddingTop = "0px"; });
+        onFigure.forEach(function (note) {
+          var box = image.getBoundingClientRect();
+          var share = parseFloat(note.getAttribute("data-figure-top"));
+          moveDown(note, box.top + share * box.height);
+        });
+        return;
+      }
+      var code = cell.querySelector(".cell-output-stdout pre code");
+      if (!code) { return; }
+      var anchored = container.querySelectorAll(
+        "[data-output-line], [data-code-line]"
+      );
+      var source = cell.querySelector("div.sourceCode pre code");
+      var first = container.firstElementChild;
+      if (first) { first.style.paddingTop = "0px"; }
+      anchored.forEach(function (note) { note.style.paddingTop = "0px"; });
+      if (anchored.length) {
+        anchored.forEach(function (note) {
+          if (note.hasAttribute("data-code-line") && source) {
+            moveDown(note, textTop(source, note.getAttribute("data-code-line")));
+          } else {
+            moveDown(note, textTop(code, note.getAttribute("data-output-line")));
+          }
+        });
+      } else if (first) {
+        moveDown(first, textTop(code, null));
+      }
+    });
+  }
+  window.addEventListener("load", alignMarginNotes);
+  window.addEventListener("resize", alignMarginNotes);
+  if (window.ResizeObserver) {
+    new ResizeObserver(alignMarginNotes).observe(document.body);
+  }
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(alignMarginNotes);
+  }
+  // las ecuaciones se dibujan un poco después de cargar la página
+  [500, 1500, 3000].forEach(function (wait) {
+    window.setTimeout(alignMarginNotes, wait);
+  });
+})();
+</script>
+```
+
+```{=html}
+<style>
+/* Modo presentación: lo que todavía no se ha revelado queda en fantasma */
+.pm-step { transition: opacity 0.25s ease; }
+.pm-ghost { opacity: 0.21; }
+/* la parte de la salida, del código o de la ecuación de la que habla la nota
+   que se acaba de revelar */
+.pm-hl { background-color: #fff1b8; color: #b22222; }
+mjx-mtr.pm-hl { color: inherit; }
+#pm-badge {
+  position: fixed; right: 14px; bottom: 12px; z-index: 2000;
+  font-size: 0.75rem; color: #666666; background: rgba(255, 255, 255, 0.9);
+  border: 1px solid #dddddd; border-radius: 4px; padding: 3px 9px;
+}
+</style>
+<script>
+// Modo presentación. Tecla P: activar o salir. Con el modo activo, todo lo
+// que queda por debajo se ve en fantasma (21 %) y cada pulsación de la
+// flecha derecha (o la barra espaciadora) revela el paso siguiente; la
+// flecha izquierda vuelve atrás. Un paso es un párrafo, un punto de una
+// lista, un bloque de código, su salida o una figura. Los títulos aparecen
+// con el primer paso de su sección.
+// Las notas al margen: una nota sin ancla aparece con lo que explica. Una
+// nota anclada (a una línea de la salida, a una fila de una ecuación o a una
+// altura de una figura) es un paso propio y, al aparecer, se resalta la
+// parte de la que habla. Una nota anclada a una línea del código aparece con
+// el código, con esa línea resaltada.
+// Si la nota lleva además data-output-columns="texto", de la salida solo se
+// resaltan las columnas de la tabla, desde la que empieza por ese texto
+// hasta la última (por ejemplo, las desviaciones típicas y la correlación).
+// Sin activar, el documento se ve entero.
+(function () {
+  var steps = [];       // cada paso: los elementos que se revelan juntos
+  var pending = [];     // títulos que esperan al paso siguiente
+  var index = 0;        // cuántos pasos están revelados
+  var codeStep = null;  // el paso del último bloque de código
+  var active = false;
+  var badge = null;
+  var ANCHORS = "[data-output-line], [data-code-line], [data-figure-top], " +
+    "[data-math-row]";
+
+  function addStep(element) {
+    var group = pending.concat([element]);
+    pending = [];
+    group.forEach(function (el) { el.classList.add("pm-step"); });
+    steps.push(group);
+  }
+  function visit(el) {
+    var tag = el.tagName;
+    if (tag === "SCRIPT" || tag === "STYLE" || el.id === "title-block-header") {
+      return;
+    }
+    if (tag === "SECTION") {
+      Array.prototype.forEach.call(el.children, visit);
+    } else if (/^H[1-6]$/.test(tag)) {
+      pending.push(el);
+    } else if (el.classList.contains("cell")) {
+      // el código y cada salida, por separado
+      Array.prototype.forEach.call(el.children, function (child) {
+        addStep(child);
+        if (child.querySelector("pre.sourceCode")) {
+          codeStep = steps.length - 1;
+        }
+      });
+    } else if (tag === "UL" || tag === "OL") {
+      Array.prototype.forEach.call(el.children, addStep);
+    } else if (el.classList.contains("column-margin")) {
+      if (!steps.length || pending.length) {
+        addStep(el);
+        return;
+      }
+      var anchored = el.querySelectorAll(ANCHORS);
+      if (!anchored.length) {
+        // nota sin ancla: aparece con lo que explica
+        el.classList.add("pm-step");
+        steps[steps.length - 1].push(el);
+        return;
+      }
+      var last = null;  // el paso de la última nota anclada
+      Array.prototype.forEach.call(anchored, function (note) {
+        note.classList.add("pm-step");
+        if (note.hasAttribute("data-code-line") && codeStep !== null) {
+          steps[codeStep].push(note);
+          last = steps[codeStep];
+        } else {
+          steps.push([note]);
+          last = steps[steps.length - 1];
+        }
+      });
+      // el texto sin ancla de la misma nota aparece con la última anclada
+      var siblings = anchored[0].parentElement.children;
+      Array.prototype.forEach.call(siblings, function (child) {
+        if (!child.matches(ANCHORS) && !child.querySelector(ANCHORS)) {
+          child.classList.add("pm-step");
+          last.push(child);
+        }
+      });
+    } else {
+      addStep(el);
+    }
+  }
+  function collect() {
+    var root = document.getElementById("quarto-document-content");
+    if (!root) { return; }
+    Array.prototype.forEach.call(root.children, visit);
+    if (pending.length) { addStep(pending.pop()); }
+  }
+
+  // ---- que resaltar con cada nota anclada ---------------------------------
+  function annotated(note) {
+    var container = note.closest(".column-container");
+    return container ? container.previousElementSibling : null;
+  }
+  function outputLines(note) {
+    var cell = annotated(note);
+    var code = cell ? cell.querySelector(".cell-output-stdout pre code") : null;
+    if (!code) { return []; }
+    if (!code.getAttribute("data-pm-lines")) {
+      // una vez: cada línea de la salida en su propio span
+      var lines = code.textContent.split("\n");
+      code.textContent = "";
+      lines.forEach(function (line, i) {
+        var span = document.createElement("span");
+        span.className = "pm-line";
+        span.textContent = line;
+        code.appendChild(span);
+        if (i < lines.length - 1) {
+          code.appendChild(document.createTextNode("\n"));
+        }
+      });
+      code.setAttribute("data-pm-lines", "1");
+    }
+    var spans = code.querySelectorAll(".pm-line");
+    var text = note.getAttribute("data-output-line");
+    var start = -1;
+    for (var i = 0; i < spans.length; i += 1) {
+      if (spans[i].textContent.indexOf(text) >= 0) { start = i; break; }
+    }
+    if (start < 0) { return []; }
+    // la línea y las que siguen, hasta una línea en blanco o una de guiones.
+    // Si la nota siguiente está anclada a otra línea de la misma salida, solo
+    // hasta esa línea. Con data-output-rows="n", solo n líneas.
+    var next = note.nextElementSibling;
+    while (next && !next.hasAttribute("data-output-line")) {
+      next = next.nextElementSibling;
+    }
+    var stop = next ? next.getAttribute("data-output-line") : null;
+    var rows = parseInt(note.getAttribute("data-output-rows"), 10);
+    var found = [spans[start]];
+    for (var j = start + 1; j < spans.length; j += 1) {
+      var line = spans[j].textContent;
+      if (line.trim() === "" || line.indexOf("---") === 0) { break; }
+      if (stop && line.indexOf(stop) >= 0) { break; }
+      if (rows && found.length >= rows) { break; }
+      found.push(spans[j]);
+    }
+    var column = note.getAttribute("data-output-columns");
+    return column ? columnParts(found, column) : found;
+  }
+  // Solo unas columnas de la tabla: desde la columna cuya cabecera empieza
+  // por ese texto hasta el final de la cabecera. Las filas de la tabla son
+  // las líneas que siguen a la cabecera y empiezan por un espacio (así las
+  // escribe lme4). La primera que no empieza por un espacio ya no es tabla.
+  function columnParts(lines, text) {
+    var header = -1;
+    var from = -1;
+    for (var i = 0; i < lines.length && header < 0; i += 1) {
+      from = lines[i].textContent.indexOf(text);
+      if (from >= 0) { header = i; }
+    }
+    if (header < 0) { return lines; }
+    var to = lines[header].textContent.length;
+    var parts = [];
+    for (var j = header; j < lines.length; j += 1) {
+      if (j > header && lines[j].textContent.charAt(0) !== " ") { break; }
+      parts.push(linePart(lines[j], from, to));
+    }
+    return parts;
+  }
+  // el trozo de una línea entre dos posiciones, en su propio span (una vez)
+  function linePart(line, from, to) {
+    var part = line.querySelector(".pm-part");
+    if (part) { return part; }
+    var content = line.textContent;
+    part = document.createElement("span");
+    part.className = "pm-part";
+    part.textContent = content.slice(from, to);
+    line.textContent = "";
+    line.appendChild(document.createTextNode(content.slice(0, from)));
+    line.appendChild(part);
+    line.appendChild(document.createTextNode(content.slice(to)));
+    return part;
+  }
+  function codeLine(note) {
+    var cell = annotated(note);
+    var source = cell ? cell.querySelector("div.sourceCode pre code") : null;
+    if (!source) { return []; }
+    var text = note.getAttribute("data-code-line");
+    var walker = document.createTreeWalker(source, NodeFilter.SHOW_TEXT);
+    var node;
+    while ((node = walker.nextNode())) {
+      if (node.nodeValue.indexOf(text) >= 0) {
+        var line = node.parentElement.closest("span[id^='cb']");
+        return line ? [line] : [];
+      }
+    }
+    return [];
+  }
+  function mathRow(note) {
+    var block = annotated(note);
+    var rows = block ? block.querySelectorAll("mjx-mtr") : [];
+    var row = rows[parseInt(note.getAttribute("data-math-row"), 10) - 1];
+    return row ? [row] : [];
+  }
+  function highlight() {
+    Array.prototype.forEach.call(
+      document.querySelectorAll(".pm-hl"),
+      function (el) { el.classList.remove("pm-hl"); }
+    );
+    if (!active || index === 0) { return; }
+    steps[index - 1].forEach(function (el) {
+      var targets = [];
+      if (el.hasAttribute("data-output-line")) {
+        targets = outputLines(el);
+      } else if (el.hasAttribute("data-code-line")) {
+        targets = codeLine(el);
+      } else if (el.hasAttribute("data-math-row")) {
+        targets = mathRow(el);
+      }
+      targets.forEach(function (target) { target.classList.add("pm-hl"); });
+    });
+  }
+
+  function render() {
+    steps.forEach(function (group, i) {
+      group.forEach(function (el) {
+        el.classList.toggle("pm-ghost", active && i >= index);
+      });
+    });
+    highlight();
+    if (badge) { badge.style.display = active ? "block" : "none"; }
+  }
+  function bringIntoView(group) {
+    var box = group[group.length - 1].getBoundingClientRect();
+    var top = group[0].getBoundingClientRect().top;
+    if (box.bottom > window.innerHeight * 0.85 || top < 70) {
+      window.scrollTo({
+        top: window.scrollY + top - window.innerHeight * 0.25,
+        behavior: "smooth"
+      });
+    }
+  }
+  function start() {
+    // lo que ya queda por encima de la ventana se da por revelado
+    index = 0;
+    while (index < steps.length &&
+           steps[index][0].getBoundingClientRect().top < 100) {
+      index += 1;
+    }
+    active = true;
+    render();
+  }
+  function move(delta) {
+    var next = Math.max(0, Math.min(steps.length, index + delta));
+    if (next === index) { return; }
+    index = next;
+    render();
+    if (index > 0) { bringIntoView(steps[index - 1]); }
+  }
+  document.addEventListener("keydown", function (event) {
+    var target = event.target;
+    if (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) { return; }
+    if (event.metaKey || event.ctrlKey || event.altKey) { return; }
+    if (event.key === "p" || event.key === "P") {
+      if (active) { active = false; render(); } else { start(); }
+      return;
+    }
+    if (!active) { return; }
+    if (event.key === "ArrowRight" || event.key === " " ||
+        event.key === "PageDown") {
+      event.preventDefault();
+      move(1);
+    } else if (event.key === "ArrowLeft" || event.key === "PageUp") {
+      event.preventDefault();
+      move(-1);
+    } else if (event.key === "Escape") {
+      active = false;
+      render();
+    } else if (event.key === "F5" || event.key === "b" || event.key === ".") {
+      // botones de un mando de presentación (iniciar, pantalla en negro):
+      // con el modo activo no hacen nada, para no recargar la página
+      event.preventDefault();
+    }
+  });
+  window.addEventListener("load", function () {
+    collect();
+    badge = document.createElement("div");
+    badge.id = "pm-badge";
+    badge.textContent = "Modo presentación: → avanzar, ← volver, P salir";
+    badge.style.display = "none";
+    document.body.appendChild(badge);
+  });
+})();
+</script>
+```

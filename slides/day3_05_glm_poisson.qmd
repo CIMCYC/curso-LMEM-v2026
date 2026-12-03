@@ -1,0 +1,980 @@
+---
+title: "3.5 · El modelo lineal generalizado: conteos y la regresión de Poisson"
+abstract: |
+  La regresión de Poisson para una respuesta que es un conteo: la distribución de Poisson, el logaritmo como *link function* y `exp()` para volver a la escala de los conteos.
+author: "Filip Andras — CIMCYC, Universidad de Granada"
+date: today
+date-format: "D MMMM YYYY"
+lang: es
+format:
+  html:
+    theme: cosmo
+    toc: true
+    toc-location: left
+    toc-depth: 3
+    embed-resources: true
+    code-fold: false     # tutorial: el código se muestra siempre
+    code-tools: true
+    fig-format: retina   # 2x para pantallas HiDPI; cada figura se muestra a su tamaño de diseño
+    grid:
+      body-width: 780px     # ~85 caracteres de prosa; 80 de código sin partir
+      sidebar-width: 220px
+      margin-width: 400px   # figuras al margen (Tufte)
+    include-in-header:
+      - text: |
+          <style>
+          /* no horizontal scrollbar on wide console output (required) */
+          pre, pre code { white-space: pre-wrap; word-wrap: break-word; }
+          /* rendered output (results/console): grey left edge. Code chunks left unstyled. */
+          div.cell-output, div.cell-output-stdout {
+            border-left: 4px solid #bdbdbd;
+            border-radius: 4px;
+            background-color: #fcfcfc;
+            padding-left: 0.6em;
+            margin-top: 0.3em;
+          }
+          /* figures: no box (Tufte-like margin figures) */
+          div.cell-output-display { border-left: none; background-color: transparent; padding-left: 0; }
+          /* margin notes: space between paragraphs (Quarto removes it by default) */
+          .column-margin.column-container p { margin-bottom: 0.7em; }
+          .column-margin.column-container p:last-child { margin-bottom: 0; }
+          /* comments inside code chunks: green */
+          code span.co { color: #2e7d32 !important; }
+          </style>
+execute:
+  echo: true
+  warning: false
+  message: false
+---
+
+```{r}
+#| label: setup
+
+# install.packages("tidyverse")
+library(tidyverse)
+
+options(scipen = 999, width = 120)
+```
+
+Este documento sigue los pasos del tutorial 3.4, ahora con un conteo. La regresión de Poisson está en Winter (2019, capítulo 13). El ejemplo: los episodios de migraña en un mes según la dosis de un fármaco preventivo (simulado).
+
+# El problema: un conteo
+
+Otra respuesta que no es normal: contar cuántas veces pasa algo. Un conteo es un número entero y no baja de 0.
+
+Doscientos pacientes con migraña toman cada día una dosis de un fármaco preventivo, entre 0 y 40 mg. Se cuenta cuántos episodios tiene cada uno en un mes.
+
+```{r}
+#| label: episodios-data
+#| code-fold: true
+
+set.seed(42)
+
+# La media de episodios baja con la dosis. rpois() saca el conteo de cada
+# paciente de una Poisson con esa media
+data_episodios <- tibble(dosis_mg = runif(n = 200, min = 0, max = 40)) |>
+  mutate(media = exp(1.8 - 0.045 * dosis_mg),
+         episodios = rpois(n = n(), lambda = media)) |>
+  select(dosis_mg, episodios)
+
+# Un modelo lineal con el conteo como respuesta
+episodios_lm <- lm(episodios ~ 1 + dosis_mg, data = data_episodios)
+```
+
+```{r}
+#| label: episodios-linear-figure
+#| echo: false
+#| layout-ncol: 2
+#| fig-width: 4
+#| fig-height: 3.2
+
+# the straight line of the linear model and the dose at which it reaches 0
+recta_intercepto <- coef(episodios_lm)[["(Intercept)"]]
+recta_pendiente <- coef(episodios_lm)[["dosis_mg"]]
+dosis_cero <- -recta_intercepto / recta_pendiente
+
+# the same jitter in the two panels: each patient is in the same place
+puntos <- position_jitter(width = 0, height = 0.15, seed = 1)
+
+# left: what a linear model would model
+ggplot(data = data_episodios, mapping = aes(x = dosis_mg, y = episodios)) +
+  geom_hline(yintercept = 0, linetype = "dashed", colour = "grey60") +
+  geom_point(position = puntos, colour = "grey55", alpha = 0.7) +
+  # the line down to 0 episodes
+  annotate(geom = "segment", x = 0, xend = dosis_cero, y = recta_intercepto, yend = 0,
+           linewidth = 1) +
+  # what the linear model goes on predicting with more dose: counts below 0,
+  # in red
+  annotate(geom = "segment", x = dosis_cero, xend = 60, y = 0,
+           yend = recta_intercepto + recta_pendiente * 60, linewidth = 1,
+           linetype = "dashed", colour = "#C0392B") +
+  # what can happen: a count does not go below 0
+  annotate(geom = "segment", x = dosis_cero, xend = 60, y = 0, yend = 0, linewidth = 1) +
+  scale_x_continuous(breaks = seq(from = 0, to = 60, by = 10), limits = c(0, 60)) +
+  scale_y_continuous(breaks = seq(from = 0, to = 12, by = 4), limits = c(-2.5, 14.5)) +
+  labs(x = "Dosis (mg)", y = "Episodios en un mes") +
+  theme_classic(base_size = 13)
+
+# right: what we want to model. A curve that does not go below 0: the Poisson
+# regression of the next sections, fitted here only to draw it
+poisson_figura <- glm(episodios ~ 1 + dosis_mg, data = data_episodios,
+                      family = poisson)
+curva_poisson <- tibble(dosis_mg = seq(from = 0, to = 60, by = 0.5)) |>
+  mutate(media = exp(coef(poisson_figura)[["(Intercept)"]] +
+                       coef(poisson_figura)[["dosis_mg"]] * dosis_mg))
+
+ggplot(data = data_episodios, mapping = aes(x = dosis_mg, y = episodios)) +
+  geom_hline(yintercept = 0, linetype = "dashed", colour = "grey60") +
+  geom_point(position = puntos, colour = "grey55", alpha = 0.7) +
+  geom_line(data = curva_poisson, mapping = aes(y = media), linewidth = 1) +
+  scale_x_continuous(breaks = seq(from = 0, to = 60, by = 10), limits = c(0, 60)) +
+  scale_y_continuous(breaks = seq(from = 0, to = 12, by = 4), limits = c(-2.5, 14.5)) +
+  labs(x = "Dosis (mg)", y = "Episodios en un mes") +
+  theme_classic(base_size = 13)
+```
+
+::: {.column-margin}
+A la izquierda, lo que modelaríamos con un modelo lineal.
+
+A la derecha, lo que queremos modelar.
+:::
+
+# La solución: la distribución de Poisson y el logaritmo
+
+```{r}
+#| label: log-transform-figure
+#| echo: false
+#| fig-width: 8
+#| fig-height: 3.2
+
+# a straight line that goes down, y = -x, and the same line after exp(). It
+# goes down because the example does: the episodes go down with the dose, so
+# the curve of this figure has the shape of the curve of the figure above
+recta_log <- tibble(x = seq(from = -2, to = 2, by = 0.05)) |>
+  mutate(y = -x,
+         media = exp(y))
+
+# grey lines: the values of y from -2 to 2, one unit apart. The 0 is dashed
+lineas_grises <- c(-2, -1, 1, 2)
+
+# the values of x say nothing here: no numbers and no ticks on that axis
+sin_numeros_x <- theme(axis.text.x = element_blank(),
+                       axis.ticks.x = element_blank())
+
+panel_recta <- ggplot(data = recta_log, mapping = aes(x = x, y = y)) +
+  geom_hline(yintercept = lineas_grises, colour = "grey75") +
+  geom_hline(yintercept = 0, linetype = "dashed", colour = "grey40") +
+  geom_line(linewidth = 1) +
+  scale_y_continuous(breaks = -2:2) +
+  labs(x = "x", y = "Logaritmo de la media") +
+  theme_classic(base_size = 13) +
+  sin_numeros_x
+
+# the same grey lines after exp(): all above 0. The 0 becomes 1
+panel_media <- ggplot(data = recta_log, mapping = aes(x = x, y = media)) +
+  geom_hline(yintercept = exp(lineas_grises), colour = "grey75") +
+  geom_hline(yintercept = exp(0), linetype = "dashed", colour = "grey40") +
+  geom_line(linewidth = 1) +
+  scale_y_continuous(breaks = seq(from = 0, to = 8, by = 2), limits = c(0, 8)) +
+  labs(x = "x", y = "Media del conteo") +
+  theme_classic(base_size = 13) +
+  sin_numeros_x
+
+# between the two panels, a double arrow: the model goes from one scale to
+# the other in both directions
+punta_doble <- arrow(length = unit(0.3, "cm"), ends = "both", type = "closed")
+panel_flecha <- ggplot() +
+  annotate(geom = "segment", x = 0, xend = 1, y = 0, yend = 0, linewidth = 1.2,
+           arrow = punta_doble) +
+  coord_cartesian(xlim = c(-0.08, 1.08)) +
+  theme_void()
+
+# the three pieces in one figure, as in tutorial 3.4. The mean goes first:
+# from something bounded to something linear
+patchwork::wrap_plots(panel_media, panel_flecha, panel_recta,
+                      widths = c(1, 0.3, 1))
+```
+
+::: {.column-margin}
+Las líneas grises son las mismas en los dos paneles. La discontinua es una media de 1, que a la derecha es el 0 del logaritmo.
+:::
+
+$$
+\begin{aligned}
+&y \sim \text{Poisson}(\lambda) \\
+&\underbrace{\log}_{\color{#C0392B}{\textstyle\mathclap{\text{link function}}}}(\lambda) = \beta_0 + \beta_1 x
+\end{aligned}
+$$
+
+::: {.column-margin}
+No se transforma el dato. Se transforma su **media**, λ.
+
+El logaritmo de un conteo de 0 no existe: es menos infinito. El de una media de 0,3 sí.
+:::
+
+`exp()` deshace el logaritmo. Así que el modelo dice esto:
+
+$$
+\lambda = \exp(\beta_0 + \beta_1 x)
+$$
+
+```{r}
+#| label: exp
+
+# exp() convierte cualquier número en uno mayor que 0
+exp(c(-2, 0, 2))
+```
+
+```{r}
+#| label: poisson-widget
+#| echo: false
+#| results: asis
+
+# interactive figure (HTML + JS, in widgets/): the dose of the slider gives
+# the logarithm of the mean (a straight line), exp() turns it into the mean,
+# lambda, and the count of that patient comes out of a Poisson with that mean.
+# The line is the one of the figure of "El problema": its two coefficients go
+# into the widget from the model fitted there
+poisson_html <- readLines(con = "widgets/poisson_widget.html",
+                          encoding = "UTF-8", warn = FALSE)
+poisson_js <- readLines(con = "widgets/poisson_widget.js", encoding = "UTF-8",
+                        warn = FALSE)
+curva_b0 <- formatC(coef(poisson_figura)[["(Intercept)"]], digits = 10,
+                    format = "f")
+curva_b1 <- formatC(coef(poisson_figura)[["dosis_mg"]], digits = 10,
+                    format = "f")
+poisson_html <- sub(pattern = "B0_FROM_R", replacement = curva_b0,
+                    x = poisson_html, fixed = TRUE)
+poisson_html <- sub(pattern = "B1_FROM_R", replacement = curva_b1,
+                    x = poisson_html, fixed = TRUE)
+
+# the script goes inside the div, so the widget is a single element of the page
+script_at <- grep(pattern = "JS:", x = poisson_html, fixed = TRUE)
+poisson_html[script_at] <- paste0("<script>\n",
+                                  paste(poisson_js, collapse = "\n"),
+                                  "\n</script>")
+cat("```{=html}\n", paste(poisson_html, collapse = "\n"), "\n```\n", sep = "")
+```
+
+::: {.column-margin}
+El deslizador cambia la dosis. A la izquierda, la recta da el logaritmo de la media con esa dosis. En el centro, `exp()` lo convierte en la media, λ. A la derecha, los episodios de ese paciente salen de una Poisson con esa λ.
+
+Una Poisson tiene un solo parámetro, λ. Es su media y también su varianza: con una λ grande la distribución es más ancha.
+:::
+
+# El modelo: `glm()`
+
+```{r}
+#| label: episodios-head
+
+# Los datos: una fila por paciente. episodios es el número de episodios en
+# un mes
+head(data_episodios, n = 10)
+```
+
+```{r}
+#| label: episodios-glm
+#| attr-source: 'data-code-mark="glm|family = poisson"'
+
+# Centrar la dosis, como en el tutorial 3.4: el intercepto es el de un
+# paciente con la dosis media
+data_episodios <- data_episodios |>
+  mutate(dosis_c = dosis_mg - mean(dosis_mg))
+
+# glm() y family = poisson
+episodios_glm <- glm(episodios ~ 1 + dosis_c,
+                     data = data_episodios, family = poisson)
+
+round(coef(summary(episodios_glm)), digits = 3)
+```
+
+## Lo que predice el modelo
+
+```{r}
+#| label: predictions-figure
+#| echo: false
+#| layout-ncol: 2
+#| fig-width: 4
+#| fig-height: 3.2
+
+red <- "#C0392B"
+intercepto <- coef(episodios_glm)[["(Intercept)"]]
+pendiente <- coef(episodios_glm)[["dosis_c"]]
+dosis_media <- mean(data_episodios$dosis_mg)
+
+# what the model predicts over the whole range of doses: in the log scale (a
+# straight line) and in episodes (the same line after exp())
+curva <- tibble(dosis_mg = seq(from = 0, to = 40, by = 0.5)) |>
+  mutate(logaritmo = intercepto + pendiente * (dosis_mg - dosis_media),
+         media = exp(logaritmo))
+
+# the intercept is the prediction with the mean dose (dosis_c = 0). The slope
+# is drawn as a step from there: 10 mg to the right, and what the line goes
+# down
+paso <- 10
+bajada <- pendiente * paso
+media_media <- exp(intercepto)
+media_paso <- exp(intercepto + bajada)
+
+# the two scales of the dose: mg below and, above, the centred dose that is
+# in the model (dosis_c = dosis_mg - mean). The 0 above is the mean dose
+# (the formula goes without its argument name: it is "trans" before ggplot2
+# 3.5.0 and "transform" after)
+eje_centrado <- sec_axis(~ . - dosis_media, name = "dosis_c",
+                         breaks = seq(from = -20, to = 20, by = 10))
+escala_dosis <- scale_x_continuous(breaks = seq(from = 0, to = 40, by = 10),
+                                   sec.axis = eje_centrado)
+etiqueta_media <- paste(format(round(dosis_media, digits = 1), nsmall = 1),
+                        "mg")
+
+# left: the log scale. The intercept and the slope are numbers of this scale
+ggplot(data = curva, mapping = aes(x = dosis_mg, y = logaritmo)) +
+  geom_line(linewidth = 1) +
+  annotate(geom = "segment", x = dosis_media, xend = dosis_media, y = -Inf,
+           yend = Inf, linetype = "dashed", colour = red) +
+  annotate(geom = "segment", x = -Inf, xend = dosis_media, y = intercepto,
+           yend = intercepto, linetype = "dashed", colour = red) +
+  annotate(geom = "segment", x = dosis_media, xend = dosis_media + paso,
+           y = intercepto, yend = intercepto, colour = red, linewidth = 0.8) +
+  annotate(geom = "segment", x = dosis_media + paso, xend = dosis_media + paso,
+           y = intercepto, yend = intercepto + bajada, colour = red,
+           linewidth = 0.8) +
+  annotate(geom = "point", x = dosis_media, y = intercepto, colour = red,
+           size = 3) +
+  annotate(geom = "text", x = dosis_media - 1, y = intercepto - 0.14,
+           label = paste("Intercepto:", format(round(intercepto, digits = 3),
+                                               nsmall = 3)),
+           colour = red, fontface = "italic", hjust = 1, size = 3.8) +
+  annotate(geom = "text", x = dosis_media + paso / 2, y = intercepto + 0.12,
+           label = paste(paso, "mg"), colour = red, fontface = "italic",
+           size = 3.8) +
+  annotate(geom = "text", x = dosis_media + paso + 0.8,
+           y = intercepto + bajada / 2,
+           label = format(round(bajada, digits = 2), nsmall = 2),
+           colour = red, fontface = "italic", hjust = 0, size = 3.8) +
+  annotate(geom = "text", x = dosis_media + 0.8, y = 0,
+           label = etiqueta_media, colour = red, fontface = "italic",
+           hjust = 0, size = 3.8) +
+  escala_dosis +
+  labs(x = "Dosis (mg)", y = "Logaritmo de la media") +
+  theme_classic(base_size = 13) +
+  theme(axis.title.x.top = element_text(family = "mono"))
+
+# right: episodes. The same point and the same step after exp(). Without the
+# patients: the curve lives between 1 and 6 episodes, where most of them are,
+# and the red labels could not be read on top of them. In this scale the step
+# multiplies: the label is a product (plotmath, so the source stays ASCII)
+ggplot(data = curva, mapping = aes(x = dosis_mg, y = media)) +
+  geom_line(linewidth = 1) +
+  annotate(geom = "segment", x = dosis_media, xend = dosis_media, y = -Inf,
+           yend = Inf, linetype = "dashed", colour = red) +
+  annotate(geom = "segment", x = -Inf, xend = dosis_media, y = media_media,
+           yend = media_media, linetype = "dashed", colour = red) +
+  annotate(geom = "segment", x = dosis_media, xend = dosis_media + paso,
+           y = media_media, yend = media_media, colour = red, linewidth = 0.8) +
+  annotate(geom = "segment", x = dosis_media + paso, xend = dosis_media + paso,
+           y = media_media, yend = media_paso, colour = red, linewidth = 0.8) +
+  annotate(geom = "point", x = dosis_media, y = media_media, colour = red,
+           size = 3) +
+  annotate(geom = "text", x = dosis_media - 1, y = media_media - 0.4,
+           label = format(round(media_media, digits = 2), nsmall = 2),
+           colour = red, fontface = "italic", hjust = 1, size = 3.8) +
+  annotate(geom = "text", x = dosis_media + paso / 2, y = media_media + 0.35,
+           label = paste(paso, "mg"), colour = red, fontface = "italic",
+           size = 3.8) +
+  annotate(geom = "text", x = dosis_media + paso + 0.8,
+           y = (media_media + media_paso) / 2,
+           label = paste0("'' %*% '", format(round(exp(bajada), digits = 2),
+                                             nsmall = 2), "'"),
+           parse = TRUE, colour = red, hjust = 0, size = 3.8) +
+  annotate(geom = "text", x = dosis_media + 0.8, y = 6.1,
+           label = etiqueta_media, colour = red, fontface = "italic",
+           hjust = 0, size = 3.8) +
+  escala_dosis +
+  scale_y_continuous(breaks = seq(from = 0, to = 6, by = 2),
+                     limits = c(0, 6.5)) +
+  labs(x = "Dosis (mg)", y = "Media de episodios") +
+  theme_classic(base_size = 13) +
+  theme(axis.title.x.top = element_text(family = "mono"))
+```
+
+::: {.column-margin}
+A la izquierda, lo que predice el modelo en la escala del logaritmo: una recta. A la derecha, lo mismo en episodios.
+
+El punto rojo es el **intercepto**: el logaritmo de la media de episodios con la dosis media (`r format(round(dosis_media, digits = 1), nsmall = 1, decimal.mark = ",")` mg). Es `r format(round(intercepto, digits = 3), nsmall = 3, decimal.mark = ",")`, una media de `r format(round(media_media, digits = 2), nsmall = 2, decimal.mark = ",")` episodios.
+
+El escalón rojo es la **pendiente**: cada mg más resta `r format(round(abs(pendiente), digits = 3), nsmall = 3, decimal.mark = ",")` al logaritmo. Con 10 mg más, `r format(round(abs(bajada), digits = 2), nsmall = 2, decimal.mark = ",")`. En episodios, ese mismo paso multiplica la media por `r format(round(exp(bajada), digits = 2), nsmall = 2, decimal.mark = ",")`.
+:::
+
+# Leer la salida
+
+```{r}
+#| label: episodios-read
+
+round(coef(summary(episodios_glm)), digits = 3)
+```
+
+::: {.column-margin}
+Los coeficientes están en la escala del logaritmo.
+
+**Intercepto**: el logaritmo de la media de episodios con la dosis media.
+
+**`dosis_c`**, negativo: cada mg más baja el logaritmo de la media. Los episodios bajan con la dosis.
+:::
+
+Para volver a la escala de los conteos se usa `exp()`:
+
+```{r}
+#| label: episodios-literals-check
+#| include: false
+
+# the next chunk has the coefficients typed by hand (0.825 and -0.045), as
+# read from the output. If the model changes, the render stops here
+stopifnot(all(round(unname(coef(episodios_glm)), digits = 3) ==
+                c(0.825, -0.045)))
+```
+
+```{r}
+#| label: episodios-counts
+
+# La media de episodios con la dosis media: dosis_c vale 0
+exp(0.825)
+
+# Con 10 mg más que la media
+exp(0.825 - 0.045 * 10)
+```
+
+::: {.column-margin}
+La primera está en rojo en la figura de la derecha.
+
+En la escala del logaritmo los efectos se suman. En la de los conteos se multiplican.
+
+10 mg más multiplican la media de episodios por lo mismo, con cualquier dosis de partida.
+:::
+
+```{r}
+#| label: episodios-tab-model
+
+# install.packages("sjPlot")
+# transform = NULL deja los coeficientes en la escala del logaritmo, como en
+# summary()
+sjPlot::tab_model(episodios_glm,
+                  transform = NULL)
+```
+
+# Visualizar el modelo
+
+```{r}
+#| label: episodios-ggpredict
+#| fig-width: 5.5
+#| fig-height: 3.4
+
+# install.packages("ggeffects")
+# ggpredict() calcula lo que predice el modelo para cada dosis, ya en
+# episodios, con su intervalo de confianza. plot() lo dibuja
+episodios_prediction <- ggeffects::ggpredict(episodios_glm,
+                                             terms = "dosis_c [all]")
+
+plot(episodios_prediction)
+```
+
+::: {.column-margin}
+La curva que predice el modelo, con su intervalo de confianza.
+
+El eje x es la dosis centrada: el 0 es la dosis media.
+:::
+
+# Comprobar el modelo
+
+```{r}
+#| label: check-linear
+#| fig-width: 6.5
+#| fig-height: 3.4
+
+# install.packages(c("performance", "see"))
+# El modelo lineal: en verde, los datos; en azul, los que generaría el modelo
+performance::check_predictions(episodios_lm)
+```
+
+::: {.column-margin}
+El modelo lineal genera datos con forma de campana, con valores por debajo de 0. Los datos no bajan de 0 y tienen una cola hacia la derecha.
+:::
+
+```{r}
+#| label: check-poisson
+#| fig-width: 6.5
+#| fig-height: 3.4
+
+# El modelo de Poisson
+performance::check_predictions(episodios_glm)
+```
+
+::: {.column-margin}
+El modelo de Poisson genera datos como los que hay: no bajan de 0 y tienen la misma cola.
+:::
+
+# Referencias
+
+Winter, B. (2019). *Statistics for linguists: An introduction using R*. Routledge. <https://doi.org/10.4324/9781315165547>
+
+# Session information
+
+```{r}
+#| label: session-info
+#| code-fold: true
+
+sessionInfo()
+```
+
+```{=html}
+<script>
+// Notas al margen a la altura de la salida que explican.
+// - Por defecto, una nota que va después de un bloque con salida de texto
+//   se coloca a la altura de la primera línea de esa salida (no del código).
+// - Una nota con el atributo data-output-line="texto" se coloca a la altura
+//   de la línea de la salida que contiene ese texto.
+// - Una nota con el atributo data-code-line="texto" se coloca a la altura de
+//   la línea del código que contiene ese texto.
+// - Una nota con el atributo data-figure-top="0.62" se coloca a esa altura
+//   de la figura anterior (0 = arriba del todo, 1 = abajo del todo).
+// - Una nota con el atributo data-math-row="2" se coloca a la altura de la
+//   fila 2 de la ecuación anterior.
+// Si no hay salida o no encuentra la línea, la nota se queda donde la pone
+// Quarto.
+// La nota se baja con padding-top y no con margin-top: Quarto recoloca las
+// notas al margen por su cuenta y borra el margin-top que encuentra.
+(function () {
+  function textTop(code, text) {
+    var walker = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
+    var node;
+    while ((node = walker.nextNode())) {
+      var start = text === null ? node.nodeValue.search(/\S/) :
+        node.nodeValue.indexOf(text);
+      if (start >= 0) {
+        var range = document.createRange();
+        range.setStart(node, start);
+        range.setEnd(node, start + 1);
+        return range.getBoundingClientRect().top;
+      }
+    }
+    return null;
+  }
+  function moveDown(element, top) {
+    if (top === null) { return; }
+    var delta = top - element.getBoundingClientRect().top;
+    if (delta > 0) { element.style.paddingTop = delta + "px"; }
+  }
+  function alignMarginNotes() {
+    var containers = document.querySelectorAll(".column-margin.column-container");
+    containers.forEach(function (container) {
+      var cell = container.previousElementSibling;
+      var onMath = container.querySelectorAll("[data-math-row]");
+      if (cell && onMath.length) {
+        var rows = cell.querySelectorAll("mjx-mtr");
+        onMath.forEach(function (note) { note.style.paddingTop = "0px"; });
+        onMath.forEach(function (note) {
+          var row = rows[parseInt(note.getAttribute("data-math-row"), 10) - 1];
+          if (row) { moveDown(note, row.getBoundingClientRect().top); }
+        });
+        return;
+      }
+      if (!cell || !cell.classList.contains("cell")) { return; }
+      var onFigure = container.querySelectorAll("[data-figure-top]");
+      var image = cell.querySelector(".cell-output-display img");
+      if (onFigure.length && image) {
+        onFigure.forEach(function (note) { note.style.paddingTop = "0px"; });
+        onFigure.forEach(function (note) {
+          var box = image.getBoundingClientRect();
+          var share = parseFloat(note.getAttribute("data-figure-top"));
+          moveDown(note, box.top + share * box.height);
+        });
+        return;
+      }
+      var code = cell.querySelector(".cell-output-stdout pre code");
+      if (!code) { return; }
+      var anchored = container.querySelectorAll(
+        "[data-output-line], [data-code-line]"
+      );
+      var source = cell.querySelector("div.sourceCode pre code");
+      var first = container.firstElementChild;
+      if (first) { first.style.paddingTop = "0px"; }
+      anchored.forEach(function (note) { note.style.paddingTop = "0px"; });
+      if (anchored.length) {
+        anchored.forEach(function (note) {
+          if (note.hasAttribute("data-code-line") && source) {
+            moveDown(note, textTop(source, note.getAttribute("data-code-line")));
+          } else {
+            moveDown(note, textTop(code, note.getAttribute("data-output-line")));
+          }
+        });
+      } else if (first) {
+        moveDown(first, textTop(code, null));
+      }
+    });
+  }
+  window.addEventListener("load", alignMarginNotes);
+  window.addEventListener("resize", alignMarginNotes);
+  if (window.ResizeObserver) {
+    new ResizeObserver(alignMarginNotes).observe(document.body);
+  }
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(alignMarginNotes);
+  }
+  // las ecuaciones se dibujan un poco después de cargar la página
+  [500, 1500, 3000].forEach(function (wait) {
+    window.setTimeout(alignMarginNotes, wait);
+  });
+})();
+</script>
+```
+
+```{=html}
+<style>
+/* Lo nuevo de un bloque de código: fondo rojo suave y letra roja */
+.code-new { background-color: #fbe4e0; color: #c0392b; font-weight: 600; }
+</style>
+<script>
+// Destacar lo nuevo de un bloque de código.
+// - El bloque lleva la opción
+//     #| attr-source: 'data-code-mark="glm|family = binomial"'
+//   con los textos que hay que destacar, separados por |.
+// - Se destaca cada aparición del texto como palabra entera ("glm" no se
+//   destaca dentro de "alivio_glm") y fuera de los comentarios.
+(function () {
+  var WORD = /[A-Za-z0-9_.]/;
+  function markBlock(block) {
+    var code = block.querySelector("pre code");
+    if (!code) { return; }
+    // el texto del código, trozo a trozo. Los comentarios se cambian por
+    // espacios para que no cuenten y las posiciones no se muevan
+    var walker = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
+    var pieces = [], text = "", node;
+    while ((node = walker.nextNode())) {
+      var value = node.nodeValue;
+      pieces.push({ node: node, start: text.length, length: value.length });
+      text += node.parentElement.closest("span.co") ?
+        value.replace(/[^\n]/g, " ") : value;
+    }
+    // dónde está cada texto que hay que destacar
+    var found = [];
+    block.getAttribute("data-code-mark").split("|").forEach(function (phrase) {
+      var from = text.indexOf(phrase);
+      while (phrase && from >= 0) {
+        var to = from + phrase.length;
+        var before = from > 0 ? text.charAt(from - 1) : " ";
+        var after = to < text.length ? text.charAt(to) : " ";
+        var whole = !(WORD.test(phrase.charAt(0)) && WORD.test(before)) &&
+          !(WORD.test(phrase.charAt(phrase.length - 1)) && WORD.test(after));
+        if (whole) { found.push([from, to]); }
+        from = text.indexOf(phrase, to);
+      }
+    });
+    // de atrás hacia delante, para que al partir un trozo no cambien las
+    // posiciones de lo que queda por destacar
+    found.sort(function (a, b) { return b[0] - a[0]; });
+    found.forEach(function (span) {
+      for (var i = pieces.length - 1; i >= 0; i--) {
+        var piece = pieces[i];
+        var from = Math.max(span[0], piece.start) - piece.start;
+        var to = Math.min(span[1], piece.start + piece.length) - piece.start;
+        if (from >= to) { continue; }
+        var range = document.createRange();
+        range.setStart(piece.node, from);
+        range.setEnd(piece.node, to);
+        var mark = document.createElement("span");
+        mark.className = "code-new";
+        range.surroundContents(mark);
+      }
+    });
+  }
+  Array.prototype.forEach.call(
+    document.querySelectorAll("div.sourceCode[data-code-mark]"), markBlock
+  );
+})();
+</script>
+```
+
+```{=html}
+<style>
+/* Modo presentación: lo que todavía no se ha revelado queda en fantasma */
+.pm-step { transition: opacity 0.25s ease; }
+.pm-ghost { opacity: 0.21; }
+/* la parte de la salida, del código o de la ecuación de la que habla la nota
+   que se acaba de revelar */
+.pm-hl { background-color: #fff1b8; color: #b22222; }
+mjx-mtr.pm-hl { color: inherit; }
+#pm-badge {
+  position: fixed; right: 14px; bottom: 12px; z-index: 2000;
+  font-size: 0.75rem; color: #666666; background: rgba(255, 255, 255, 0.9);
+  border: 1px solid #dddddd; border-radius: 4px; padding: 3px 9px;
+}
+</style>
+<script>
+// Modo presentación. Tecla P: activar o salir. Con el modo activo, todo lo
+// que queda por debajo se ve en fantasma (21 %) y cada pulsación de la
+// flecha derecha (o la barra espaciadora) revela el paso siguiente; la
+// flecha izquierda vuelve atrás. Un paso es un párrafo, un punto de una
+// lista, un bloque de código, su salida o una figura. Los títulos aparecen
+// con el primer paso de su sección.
+// Las notas al margen: una nota sin ancla aparece con lo que explica. Una
+// nota anclada (a una línea de la salida, a una fila de una ecuación o a una
+// altura de una figura) es un paso propio y, al aparecer, se resalta la
+// parte de la que habla. Una nota anclada a una línea del código aparece con
+// el código, con esa línea resaltada.
+// Si la nota lleva además data-output-columns="texto", de la salida solo se
+// resaltan las columnas de la tabla, desde la que empieza por ese texto
+// hasta la última (por ejemplo, las desviaciones típicas y la correlación).
+// Sin activar, el documento se ve entero.
+(function () {
+  var steps = [];       // cada paso: los elementos que se revelan juntos
+  var pending = [];     // títulos que esperan al paso siguiente
+  var index = 0;        // cuántos pasos están revelados
+  var codeStep = null;  // el paso del último bloque de código
+  var active = false;
+  var badge = null;
+  var ANCHORS = "[data-output-line], [data-code-line], [data-figure-top], " +
+    "[data-math-row]";
+
+  function addStep(element) {
+    var group = pending.concat([element]);
+    pending = [];
+    group.forEach(function (el) { el.classList.add("pm-step"); });
+    steps.push(group);
+  }
+  function visit(el) {
+    var tag = el.tagName;
+    if (tag === "SCRIPT" || tag === "STYLE" || el.id === "title-block-header") {
+      return;
+    }
+    if (tag === "SECTION") {
+      Array.prototype.forEach.call(el.children, visit);
+    } else if (/^H[1-6]$/.test(tag)) {
+      pending.push(el);
+    } else if (el.classList.contains("cell")) {
+      // el código y cada salida, por separado
+      Array.prototype.forEach.call(el.children, function (child) {
+        addStep(child);
+        if (child.querySelector("pre.sourceCode")) {
+          codeStep = steps.length - 1;
+        }
+      });
+    } else if (tag === "UL" || tag === "OL") {
+      Array.prototype.forEach.call(el.children, addStep);
+    } else if (el.classList.contains("column-margin")) {
+      if (!steps.length || pending.length) {
+        addStep(el);
+        return;
+      }
+      var anchored = el.querySelectorAll(ANCHORS);
+      if (!anchored.length) {
+        // nota sin ancla: aparece con lo que explica
+        el.classList.add("pm-step");
+        steps[steps.length - 1].push(el);
+        return;
+      }
+      Array.prototype.forEach.call(anchored, function (note) {
+        note.classList.add("pm-step");
+        if (note.hasAttribute("data-code-line") && codeStep !== null) {
+          steps[codeStep].push(note);
+        } else {
+          steps.push([note]);
+        }
+      });
+    } else {
+      addStep(el);
+    }
+  }
+  function collect() {
+    var root = document.getElementById("quarto-document-content");
+    if (!root) { return; }
+    Array.prototype.forEach.call(root.children, visit);
+    if (pending.length) { addStep(pending.pop()); }
+  }
+
+  // ---- que resaltar con cada nota anclada ---------------------------------
+  function annotated(note) {
+    var container = note.closest(".column-container");
+    return container ? container.previousElementSibling : null;
+  }
+  function outputLines(note) {
+    var cell = annotated(note);
+    var code = cell ? cell.querySelector(".cell-output-stdout pre code") : null;
+    if (!code) { return []; }
+    if (!code.getAttribute("data-pm-lines")) {
+      // una vez: cada línea de la salida en su propio span
+      var lines = code.textContent.split("\n");
+      code.textContent = "";
+      lines.forEach(function (line, i) {
+        var span = document.createElement("span");
+        span.className = "pm-line";
+        span.textContent = line;
+        code.appendChild(span);
+        if (i < lines.length - 1) {
+          code.appendChild(document.createTextNode("\n"));
+        }
+      });
+      code.setAttribute("data-pm-lines", "1");
+    }
+    var spans = code.querySelectorAll(".pm-line");
+    var text = note.getAttribute("data-output-line");
+    var start = -1;
+    for (var i = 0; i < spans.length; i += 1) {
+      if (spans[i].textContent.indexOf(text) >= 0) { start = i; break; }
+    }
+    if (start < 0) { return []; }
+    // la línea y las que siguen, hasta una línea en blanco o una de guiones
+    var found = [spans[start]];
+    for (var j = start + 1; j < spans.length; j += 1) {
+      var line = spans[j].textContent;
+      if (line.trim() === "" || line.indexOf("---") === 0) { break; }
+      found.push(spans[j]);
+    }
+    var column = note.getAttribute("data-output-columns");
+    return column ? columnParts(found, column) : found;
+  }
+  // Solo unas columnas de la tabla: desde la columna cuya cabecera empieza
+  // por ese texto hasta el final de la cabecera. Las filas de la tabla son
+  // las líneas que siguen a la cabecera y empiezan por un espacio (así las
+  // escribe lme4). La primera que no empieza por un espacio ya no es tabla.
+  function columnParts(lines, text) {
+    var header = -1;
+    var from = -1;
+    for (var i = 0; i < lines.length && header < 0; i += 1) {
+      from = lines[i].textContent.indexOf(text);
+      if (from >= 0) { header = i; }
+    }
+    if (header < 0) { return lines; }
+    var to = lines[header].textContent.length;
+    var parts = [];
+    for (var j = header; j < lines.length; j += 1) {
+      if (j > header && lines[j].textContent.charAt(0) !== " ") { break; }
+      parts.push(linePart(lines[j], from, to));
+    }
+    return parts;
+  }
+  // el trozo de una línea entre dos posiciones, en su propio span (una vez)
+  function linePart(line, from, to) {
+    var part = line.querySelector(".pm-part");
+    if (part) { return part; }
+    var content = line.textContent;
+    part = document.createElement("span");
+    part.className = "pm-part";
+    part.textContent = content.slice(from, to);
+    line.textContent = "";
+    line.appendChild(document.createTextNode(content.slice(0, from)));
+    line.appendChild(part);
+    line.appendChild(document.createTextNode(content.slice(to)));
+    return part;
+  }
+  function codeLine(note) {
+    var cell = annotated(note);
+    var source = cell ? cell.querySelector("div.sourceCode pre code") : null;
+    if (!source) { return []; }
+    var text = note.getAttribute("data-code-line");
+    var walker = document.createTreeWalker(source, NodeFilter.SHOW_TEXT);
+    var node;
+    while ((node = walker.nextNode())) {
+      if (node.nodeValue.indexOf(text) >= 0) {
+        var line = node.parentElement.closest("span[id^='cb']");
+        return line ? [line] : [];
+      }
+    }
+    return [];
+  }
+  function mathRow(note) {
+    var block = annotated(note);
+    var rows = block ? block.querySelectorAll("mjx-mtr") : [];
+    var row = rows[parseInt(note.getAttribute("data-math-row"), 10) - 1];
+    return row ? [row] : [];
+  }
+  function highlight() {
+    Array.prototype.forEach.call(
+      document.querySelectorAll(".pm-hl"),
+      function (el) { el.classList.remove("pm-hl"); }
+    );
+    if (!active || index === 0) { return; }
+    steps[index - 1].forEach(function (el) {
+      var targets = [];
+      if (el.hasAttribute("data-output-line")) {
+        targets = outputLines(el);
+      } else if (el.hasAttribute("data-code-line")) {
+        targets = codeLine(el);
+      } else if (el.hasAttribute("data-math-row")) {
+        targets = mathRow(el);
+      }
+      targets.forEach(function (target) { target.classList.add("pm-hl"); });
+    });
+  }
+
+  function render() {
+    steps.forEach(function (group, i) {
+      group.forEach(function (el) {
+        el.classList.toggle("pm-ghost", active && i >= index);
+      });
+    });
+    highlight();
+    if (badge) { badge.style.display = active ? "block" : "none"; }
+  }
+  function bringIntoView(group) {
+    var box = group[group.length - 1].getBoundingClientRect();
+    var top = group[0].getBoundingClientRect().top;
+    if (box.bottom > window.innerHeight * 0.85 || top < 70) {
+      window.scrollTo({
+        top: window.scrollY + top - window.innerHeight * 0.25,
+        behavior: "smooth"
+      });
+    }
+  }
+  function start() {
+    // lo que ya queda por encima de la ventana se da por revelado
+    index = 0;
+    while (index < steps.length &&
+           steps[index][0].getBoundingClientRect().top < 100) {
+      index += 1;
+    }
+    active = true;
+    render();
+  }
+  function move(delta) {
+    var next = Math.max(0, Math.min(steps.length, index + delta));
+    if (next === index) { return; }
+    index = next;
+    render();
+    if (index > 0) { bringIntoView(steps[index - 1]); }
+  }
+  document.addEventListener("keydown", function (event) {
+    var target = event.target;
+    if (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) { return; }
+    if (event.metaKey || event.ctrlKey || event.altKey) { return; }
+    if (event.key === "p" || event.key === "P") {
+      if (active) { active = false; render(); } else { start(); }
+      return;
+    }
+    if (!active) { return; }
+    if (event.key === "ArrowRight" || event.key === " " ||
+        event.key === "PageDown") {
+      event.preventDefault();
+      move(1);
+    } else if (event.key === "ArrowLeft" || event.key === "PageUp") {
+      event.preventDefault();
+      move(-1);
+    } else if (event.key === "Escape") {
+      active = false;
+      render();
+    } else if (event.key === "F5" || event.key === "b" || event.key === ".") {
+      // botones de un mando de presentación (iniciar, pantalla en negro):
+      // con el modo activo no hacen nada, para no recargar la página
+      event.preventDefault();
+    }
+  });
+  window.addEventListener("load", function () {
+    collect();
+    badge = document.createElement("div");
+    badge.id = "pm-badge";
+    badge.textContent = "Modo presentación: → avanzar, ← volver, P salir";
+    badge.style.display = "none";
+    document.body.appendChild(badge);
+  });
+})();
+</script>
+```

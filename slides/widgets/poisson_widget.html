@@ -1,0 +1,75 @@
+<div id="poisson-widget" class="psw" data-b0="B0_FROM_R" data-b1="B1_FROM_R">
+  <div class="psw-row">
+    <label class="psw-name" for="psw-dose">dosis (mg)</label>
+    <input id="psw-dose" type="range" min="0" max="40" step="1" value="20">
+    <span class="psw-value" id="psw-dose-value">20 mg</span>
+  </div>
+  <div class="psw-panels">
+    <!-- left: the straight line of the model, in log scale. The point is the dose of the slider -->
+    <svg class="psw-panel" viewBox="0 0 250 250" role="img" aria-label="Logaritmo de la media de episodios según la dosis">
+      <text class="psw-title psw-red" x="147" y="16" text-anchor="middle" id="psw-log-title">log(λ) = 0.87</text>
+      <path id="psw-line" class="psw-curve" d=""/>
+      <line id="psw-log-drop" class="psw-dash" x1="0" y1="0" x2="0" y2="0"/>
+      <line id="psw-log-across" class="psw-dash" x1="0" y1="0" x2="0" y2="0"/>
+      <circle id="psw-log-point" class="psw-point" cx="0" cy="0" r="4.5"/>
+      <g class="psw-axis">
+        <line x1="50" y1="30" x2="50" y2="200"/>
+        <line x1="50" y1="200" x2="244" y2="200"/>
+        <g id="psw-ticks-log"></g>
+      </g>
+      <text class="psw-axis-title" x="147" y="241" text-anchor="middle">Dosis (mg)</text>
+      <text class="psw-axis-title" x="14" y="115" text-anchor="middle" transform="rotate(-90 14 115)">Logaritmo de la media</text>
+    </svg>
+    <!-- centre: the same line after exp(), in episodes per month -->
+    <svg class="psw-panel" viewBox="0 0 250 250" role="img" aria-label="Media de episodios según la dosis">
+      <text class="psw-title psw-red" x="147" y="16" text-anchor="middle" id="psw-mean-title">λ = 2.38</text>
+      <path id="psw-curve" class="psw-curve" d=""/>
+      <line id="psw-drop" class="psw-dash" x1="0" y1="0" x2="0" y2="0"/>
+      <line id="psw-across" class="psw-dash" x1="0" y1="0" x2="0" y2="0"/>
+      <circle id="psw-point" class="psw-point" cx="0" cy="0" r="4.5"/>
+      <g class="psw-axis">
+        <line x1="50" y1="30" x2="50" y2="200"/>
+        <line x1="50" y1="200" x2="244" y2="200"/>
+        <g id="psw-ticks-mean"></g>
+      </g>
+      <text class="psw-axis-title" x="147" y="241" text-anchor="middle">Dosis (mg)</text>
+      <text class="psw-axis-title" x="14" y="115" text-anchor="middle" transform="rotate(-90 14 115)">Media de episodios</text>
+    </svg>
+    <!-- right: the Poisson with the mean of that dose. One bar per count. The dashed line is the mean -->
+    <svg class="psw-panel" viewBox="0 0 250 250" role="img" aria-label="Distribución de Poisson con esa media">
+      <text class="psw-title" x="147" y="16" text-anchor="middle">y ~ Poisson(<tspan class="psw-red" id="psw-mean-notation">2.38</tspan>)</text>
+      <g id="psw-bars"></g>
+      <line id="psw-mean-line" class="psw-dash" x1="0" y1="0" x2="0" y2="0"/>
+      <text id="psw-mean-label" class="psw-label psw-red" x="0" y="0" text-anchor="middle">λ</text>
+      <g class="psw-axis">
+        <line x1="50" y1="30" x2="50" y2="200"/>
+        <line x1="50" y1="200" x2="244" y2="200"/>
+        <g id="psw-ticks-count"></g>
+      </g>
+      <text class="psw-axis-title" x="147" y="241" text-anchor="middle">Episodios en un mes</text>
+      <text class="psw-axis-title" x="14" y="115" text-anchor="middle" transform="rotate(-90 14 115)">Probabilidad</text>
+    </svg>
+  </div>
+  <style>
+    .psw { margin: 0.8em 0 1.2em 0; }
+    .psw-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.9em; margin-bottom: 0.4em; }
+    .psw-name { width: 6.5em; margin: 0; }
+    .psw input[type=range] { width: 230px; accent-color: #555555; }
+    .psw-value { min-width: 4em; font-variant-numeric: tabular-nums; }
+    .psw-panels { display: flex; gap: 0; }
+    .psw-panel { flex: 1 1 0; min-width: 0; height: auto; }
+    /* the look of the three-panel ggplot figures of the document (theme_classic) */
+    .psw-panel text { font-family: Helvetica, Arial, sans-serif; fill: #000000; }
+    .psw-axis line { stroke: #000000; stroke-width: 1.2; }
+    .psw-axis text { font-size: 12px; fill: #4d4d4d; }
+    .psw-axis-title { font-size: 14.5px; }
+    .psw-title { font-size: 14.5px; }
+    .psw-curve { fill: none; stroke: #000000; stroke-width: 2.4; stroke-linejoin: round; }
+    .psw-dash { stroke: #c0392b; stroke-width: 1.2; stroke-dasharray: 5 3.5; }
+    .psw-point { fill: #c0392b; }
+    .psw-bar { stroke: #000000; stroke-width: 3.5; }
+    .psw-label { font-size: 13px; font-style: italic; }
+    .psw-panel text.psw-red, .psw-panel tspan.psw-red { fill: #c0392b; }
+  </style>
+  <!-- JS: the document inserts poisson_widget.js here, inside the div -->
+</div>

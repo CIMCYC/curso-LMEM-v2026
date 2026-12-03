@@ -1,0 +1,1376 @@
+---
+title: "3.4 · El modelo lineal generalizado: introducción"
+abstract: |
+  El modelo generalizado como una generalización del modelo lineal: otra distribución para los datos y una *link function* que conecta su media con la recta. La regresión logística para una respuesta de 0 o 1. Probabilidad, *odds* y *log-odds*.
+author: "Filip Andras — CIMCYC, Universidad de Granada"
+date: today
+date-format: "D MMMM YYYY"
+lang: es
+format:
+  html:
+    theme: cosmo
+    toc: true
+    toc-location: left
+    toc-depth: 3
+    embed-resources: true
+    code-fold: false     # tutorial: el código se muestra siempre
+    code-tools: true
+    fig-format: retina   # 2x para pantallas HiDPI; cada figura se muestra a su tamaño de diseño
+    grid:
+      body-width: 780px     # ~85 caracteres de prosa; 80 de código sin partir
+      sidebar-width: 220px
+      margin-width: 400px   # figuras al margen (Tufte)
+    include-in-header:
+      - text: |
+          <style>
+          /* no horizontal scrollbar on wide console output (required) */
+          pre, pre code { white-space: pre-wrap; word-wrap: break-word; }
+          /* rendered output (results/console): grey left edge. Code chunks left unstyled. */
+          div.cell-output, div.cell-output-stdout {
+            border-left: 4px solid #bdbdbd;
+            border-radius: 4px;
+            background-color: #fcfcfc;
+            padding-left: 0.6em;
+            margin-top: 0.3em;
+          }
+          /* figures: no box (Tufte-like margin figures) */
+          div.cell-output-display { border-left: none; background-color: transparent; padding-left: 0; }
+          /* margin notes: space between paragraphs (Quarto removes it by default) */
+          .column-margin.column-container p { margin-bottom: 0.7em; }
+          .column-margin.column-container p:last-child { margin-bottom: 0; }
+          /* comments inside code chunks: green */
+          code span.co { color: #2e7d32 !important; }
+          </style>
+execute:
+  echo: true
+  warning: false
+  message: false
+---
+
+```{r}
+#| label: setup
+
+# install.packages("tidyverse")
+library(tidyverse)
+
+options(scipen = 999, width = 120)
+```
+
+Este documento sigue la explicación de Winter (2019), capítulo 12. El ejemplo: el alivio del dolor según la dosis de un analgésico (simulado).
+
+# De dónde venimos: el modelo lineal
+
+El modelo lineal de los Días 1 y 2: una recta más un residuo. Los residuos siguen una distribución normal.
+
+$$
+\begin{aligned}
+&y_i = \beta_0 + \beta_1 x_i + \varepsilon_i \\
+&\varepsilon_i \sim \text{Normal}(0, \sigma)
+\end{aligned}
+$$
+
+Lo mismo, escrito de otra forma. La recta da la media de la respuesta. Cada dato sale de una distribución normal con esa media.
+
+$$
+\begin{aligned}
+&\mu_i = \beta_0 + \beta_1 x_i \\
+&y_i \sim \text{Normal}(\mu_i, \sigma)
+\end{aligned}
+$$
+
+```{r}
+#| label: pitch-figure
+#| echo: false
+#| layout-ncol: 3
+#| fig-width: 2.6
+#| fig-height: 2.6
+
+# the voice pitch example of Day 1 (Winter, 2013): the mean of each sex comes
+# from the model of that tutorial
+pitch_sex <- tibble(sex = c("female", "female", "female", "male", "male", "male"),
+                    pitch = c(233, 204, 242, 130, 112, 142))
+pitch_lm <- lm(pitch ~ 1 + sex, data = pitch_sex)
+media_mujeres <- coef(pitch_lm)[["(Intercept)"]]
+media_hombres <- media_mujeres + coef(pitch_lm)[["sexmale"]]
+grupos_pitch <- tibble(sexo = c("Hombres", "Mujeres"),
+                       media = c(media_hombres, media_mujeres))
+
+# the standard deviation is larger than the residual one of that model (about
+# 18 Hz), so that the two groups overlap a little
+desviacion <- 25
+
+# the normal curve of each group (dashed lines). Each group is half of the
+# data, so its curve has half the height
+curvas_pitch <- expand_grid(grupos_pitch,
+                            pitch = seq(from = 40, to = 315, by = 0.5)) |>
+  mutate(densidad = 0.5 * dnorm(x = pitch, mean = media, sd = desviacion))
+
+# all the data together (solid line): the sum of the two curves
+curva_total <- curvas_pitch |>
+  summarise(densidad = sum(densidad), .by = pitch)
+
+# the residuals: each pitch minus the mean of its group. One normal curve
+curva_residuos <- tibble(residuo = seq(from = -90, to = 90, by = 0.5)) |>
+  mutate(densidad = dnorm(x = residuo, mean = 0, sd = desviacion))
+
+# the head of the arrows of the diagrams
+punta <- arrow(length = unit(0.25, "cm"), type = "closed")
+
+# all the data together, two bumps (after Winter, 2019, figure 12.2a)
+ggplot(data = curvas_pitch, mapping = aes(x = pitch, y = densidad)) +
+  geom_line(mapping = aes(group = sexo), linetype = "dashed", linewidth = 0.4) +
+  geom_line(data = curva_total, linewidth = 1) +
+  scale_x_continuous(breaks = grupos_pitch$media,
+                     labels = paste0("M = ", round(grupos_pitch$media), "\n",
+                                     grupos_pitch$sexo)) +
+  labs(x = "Tono de voz (Hz)", y = "Densidad") +
+  theme_classic(base_size = 12)
+
+# the process that generates the data (after Winter, 2019, figure 12.2b):
+# the line gives the mean of each observation i, and the observation comes
+# from a normal distribution with that mean
+ggplot() +
+  annotate(geom = "text", x = 0, y = 1, label = "beta[0] + beta[1] * x[i]",
+           parse = TRUE, size = 5) +
+  annotate(geom = "segment", x = 0, xend = 0, y = 0.84, yend = 0.42,
+           linewidth = 1, arrow = punta) +
+  annotate(geom = "text", x = 0, y = 0.24,
+           label = "y[i] %~% Normal(mu[i], sigma)", parse = TRUE, size = 5) +
+  coord_cartesian(xlim = c(-1, 1), ylim = c(-0.4, 1.5)) +
+  theme_void()
+
+# the residuals: one bell
+ggplot(data = curva_residuos, mapping = aes(x = residuo, y = densidad)) +
+  geom_line(linewidth = 1) +
+  labs(x = "Residuo (Hz)", y = "Densidad") +
+  theme_classic(base_size = 12)
+```
+
+::: {.column-margin}
+A la izquierda, el tono de voz de hombres y mujeres, con las medias del ejemplo del Día 1. Las líneas discontinuas son la normal de cada grupo. La línea continua son todos los datos juntos: dos picos.
+
+En el centro, el proceso que genera los datos. La recta da la media del dato *i*, y ese dato sale de una normal con esa media.
+
+A la derecha, los residuos: lo que cada persona se aparta de la media de su grupo. Son una sola campana.
+:::
+
+> "Another way to think about this is that the normality assumption is not about the residuals per se, but about the process that has generated the data." (Winter, 2019, p. 199)
+
+```{r}
+#| label: distributions-figure
+#| echo: false
+#| layout-ncol: 3
+#| fig-width: 2.6
+#| fig-height: 2.5
+
+# six distributions, after McElreath (2020, figure 10.6): the notation above
+# each panel and, below it, the R function that gives its density or probability
+tema_distribucion <- theme_classic(base_size = 12) +
+  theme(axis.text = element_blank(), axis.ticks = element_blank(),
+        axis.line = element_blank(), axis.title.y = element_blank(),
+        axis.title.x = element_text(family = "mono"),
+        panel.border = element_rect(colour = "black", fill = NA),
+        plot.title = element_text(hjust = 0.5))
+
+tibble(x = seq(from = 0, to = 8, by = 0.02)) |>
+  mutate(y = dgamma(x, shape = 2, rate = 1)) |>
+  ggplot(mapping = aes(x = x, y = y)) +
+  geom_line(linewidth = 0.8) +
+  # "Gamma" goes inside paste(): on its own, plotmath draws the Greek letter
+  labs(title = expression(y %~% paste("Gamma(", lambda, ", ", k, ")")),
+       x = "dgamma()") +
+  tema_distribucion
+
+tibble(x = seq(from = -3, to = 3, by = 0.02)) |>
+  mutate(y = dnorm(x, mean = 0, sd = 1)) |>
+  ggplot(mapping = aes(x = x, y = y)) +
+  geom_line(linewidth = 0.8) +
+  labs(title = expression(y %~% Normal(mu, sigma)), x = "dnorm()") +
+  tema_distribucion
+
+tibble(x = seq(from = 0, to = 4, by = 0.02)) |>
+  mutate(y = dexp(x, rate = 1)) |>
+  ggplot(mapping = aes(x = x, y = y)) +
+  geom_line(linewidth = 0.8) +
+  labs(title = expression(y %~% Exponencial(lambda)), x = "dexp()") +
+  tema_distribucion
+
+# the discrete ones: one vertical line per count
+tibble(x = 0:10) |>
+  mutate(y = dpois(x, lambda = 2.5)) |>
+  ggplot(mapping = aes(x = x, y = y)) +
+  geom_segment(mapping = aes(xend = x, y = 0, yend = y), linewidth = 0.8) +
+  labs(title = expression(y %~% Poisson(lambda)), x = "dpois()") +
+  tema_distribucion
+
+tibble(x = 0:10) |>
+  mutate(y = dbinom(x, size = 10, prob = 0.85)) |>
+  ggplot(mapping = aes(x = x, y = y)) +
+  geom_segment(mapping = aes(xend = x, y = 0, yend = y), linewidth = 0.8) +
+  labs(title = expression(y %~% Binomial(n, p)), x = "dbinom()") +
+  tema_distribucion
+
+# the Bernoulli is not in the figure of McElreath: a binomial with one trial.
+# Two values, 0 and 1. The 1 comes out with probability p (here 0.7)
+tibble(x = c(0, 1)) |>
+  mutate(y = dbinom(x, size = 1, prob = 0.7)) |>
+  ggplot(mapping = aes(x = x, y = y)) +
+  geom_segment(mapping = aes(xend = x, y = 0, yend = y), linewidth = 0.8) +
+  coord_cartesian(xlim = c(-0.6, 1.6)) +
+  labs(title = expression(y %~% Bernoulli(p)), x = "dbinom(size = 1)") +
+  tema_distribucion
+```
+
+::: {.column-margin}
+Encima de cada distribución, cómo se escribe. Debajo, su función en R.
+
+$\mu$ es la media y $\sigma$ la desviación típica.
+
+$\lambda$ es la tasa (*rate*): cuántos sucesos se esperan por unidad de tiempo. En la de Poisson es el conteo medio.
+
+$k$ es la forma (*shape*) de la curva.
+
+$n$ es el número de ensayos y $p$ la probabilidad de un 1 en cada ensayo.
+
+En horizontal, los valores de la variable. En vertical, la *probability density function* en las continuas (fila de arriba) y la *probability mass function* en las discretas (fila de abajo).
+
+Adaptada de McElreath (2020, figura 10.6).
+:::
+
+# El problema: una respuesta binaria
+
+Doscientos pacientes reciben una dosis de un analgésico, entre 0 y 40 mg. Una hora después se anota si el dolor se ha aliviado (1) o no (0).
+
+```{r}
+#| label: alivio-data
+#| code-fold: true
+
+set.seed(42)
+
+# La probabilidad de alivio sube con la dosis. rbinom() con size = 1 lanza
+# una moneda por paciente: sale 1 con esa probabilidad
+data_alivio <- tibble(dosis_mg = runif(n = 200, min = 0, max = 40)) |>
+  mutate(probabilidad = plogis(-2 + 0.12 * dosis_mg),
+         alivio       = rbinom(n = n(), size = 1, prob = probabilidad)) |>
+  select(dosis_mg, alivio)
+
+# Un modelo lineal con la respuesta de 0 y 1
+alivio_lm <- lm(alivio ~ 1 + dosis_mg, data = data_alivio)
+```
+
+```{r}
+#| label: alivio-linear-figure
+#| echo: false
+#| layout-ncol: 2
+#| fig-width: 4
+#| fig-height: 3.2
+
+# the straight line of the linear model and the dose at which it reaches 1
+recta_intercepto <- coef(alivio_lm)[["(Intercept)"]]
+recta_pendiente <- coef(alivio_lm)[["dosis_mg"]]
+dosis_tope <- (1 - recta_intercepto) / recta_pendiente
+
+# the same jitter in the two panels: each patient is in the same place
+puntos <- position_jitter(width = 0, height = 0.04, seed = 1)
+
+# left: what a linear model would model
+ggplot(data = data_alivio, mapping = aes(x = dosis_mg, y = alivio)) +
+  geom_hline(yintercept = c(0, 1), linetype = "dashed", colour = "grey60") +
+  geom_point(position = puntos, colour = "grey55", alpha = 0.7) +
+  # the line up to a probability of 1
+  annotate(geom = "segment", x = 0, xend = dosis_tope, y = recta_intercepto, yend = 1,
+           linewidth = 1) +
+  # what the linear model goes on predicting with more dose: probabilities
+  # above 1, in red
+  annotate(geom = "segment", x = dosis_tope, xend = 60, y = 1,
+           yend = recta_intercepto + recta_pendiente * 60, linewidth = 1,
+           linetype = "dashed", colour = "#C0392B") +
+  # what can happen: a probability does not go above 1
+  annotate(geom = "segment", x = dosis_tope, xend = 60, y = 1, yend = 1, linewidth = 1) +
+  scale_x_continuous(breaks = seq(from = 0, to = 60, by = 10), limits = c(0, 60)) +
+  scale_y_continuous(breaks = c(0, 0.5, 1, 1.5), limits = c(-0.1, 1.65)) +
+  labs(x = "Dosis (mg)", y = "Probabilidad de alivio") +
+  theme_classic(base_size = 13)
+
+# right: what we want to model (after Winter, 2019, figure 12.1). A curve that
+# stays between 0 and 1: the logistic regression of the next sections, fitted
+# here only to draw it
+logistica_figura <- glm(alivio ~ 1 + dosis_mg, data = data_alivio,
+                        family = binomial)
+curva_logistica <- tibble(dosis_mg = seq(from = 0, to = 60, by = 0.5)) |>
+  mutate(probabilidad = plogis(coef(logistica_figura)[["(Intercept)"]] +
+                                 coef(logistica_figura)[["dosis_mg"]] * dosis_mg))
+
+ggplot(data = data_alivio, mapping = aes(x = dosis_mg, y = alivio)) +
+  geom_hline(yintercept = c(0, 1), linetype = "dashed", colour = "grey60") +
+  geom_point(position = puntos, colour = "grey55", alpha = 0.7) +
+  geom_line(data = curva_logistica, mapping = aes(y = probabilidad), linewidth = 1) +
+  scale_x_continuous(breaks = seq(from = 0, to = 60, by = 10), limits = c(0, 60)) +
+  scale_y_continuous(breaks = c(0, 0.5, 1, 1.5), limits = c(-0.1, 1.65)) +
+  labs(x = "Dosis (mg)", y = "Probabilidad de alivio") +
+  theme_classic(base_size = 13)
+```
+
+::: {.column-margin}
+A la izquierda, lo que modelaríamos con un modelo lineal.
+
+A la derecha, lo que queremos modelar.
+:::
+
+Los detalles matemáticos están en McElreath (2020, capítulo 10) y en Winter (2019, capítulos 12 y 13).
+
+# La solución: el modelo lineal generalizado
+
+```{r}
+#| label: logistic-transform-figure
+#| echo: false
+#| fig-width: 8
+#| fig-height: 3.2
+
+# a straight line, y = x, and the same line after the logistic function
+# (after Winter, 2019, figure 12.4)
+recta_logistica <- tibble(x = seq(from = -3, to = 3, by = 0.05)) |>
+  mutate(y = x,
+         p = plogis(y))
+
+# grey lines: the values of y from -3 to 3, one unit apart. The 0 is dashed
+lineas_grises <- c(-3, -2, -1, 1, 2, 3)
+
+# the values of x say nothing here: no numbers and no ticks on that axis
+sin_numeros_x <- theme(axis.text.x = element_blank(),
+                       axis.ticks.x = element_blank())
+
+panel_recta <- ggplot(data = recta_logistica, mapping = aes(x = x, y = y)) +
+  geom_hline(yintercept = lineas_grises, colour = "grey75") +
+  geom_hline(yintercept = 0, linetype = "dashed", colour = "grey40") +
+  geom_line(linewidth = 1) +
+  scale_y_continuous(breaks = -3:3) +
+  labs(x = "x", y = "Log-odds") +
+  theme_classic(base_size = 13) +
+  sin_numeros_x
+
+# the same grey lines after plogis(): all between 0 and 1. The 0 becomes 0.5
+panel_logistica <- ggplot(data = recta_logistica, mapping = aes(x = x, y = p)) +
+  geom_hline(yintercept = plogis(lineas_grises), colour = "grey75") +
+  geom_hline(yintercept = plogis(0), linetype = "dashed", colour = "grey40") +
+  geom_line(linewidth = 1) +
+  scale_y_continuous(breaks = seq(from = 0, to = 1, by = 0.25),
+                     limits = c(0, 1)) +
+  labs(x = "x", y = "Probabilidad") +
+  theme_classic(base_size = 13) +
+  sin_numeros_x
+
+# between the two panels, a double arrow: the model goes from one scale to
+# the other in both directions
+punta_doble <- arrow(length = unit(0.3, "cm"), ends = "both", type = "closed")
+panel_flecha <- ggplot() +
+  annotate(geom = "segment", x = 0, xend = 1, y = 0, yend = 0, linewidth = 1.2,
+           arrow = punta_doble) +
+  coord_cartesian(xlim = c(-0.08, 1.08)) +
+  theme_void()
+
+# the three pieces in one figure (patchwork, as in the tutorials of days 1 and
+# 2). The probability goes first: from something bounded to something linear
+patchwork::wrap_plots(panel_logistica, panel_flecha, panel_recta,
+                      widths = c(1, 0.3, 1))
+```
+
+::: {.column-margin}
+Las líneas grises son las mismas en los dos paneles. La discontinua es el 0,5 de probabilidad, que a la derecha es el 0 de *log-odds*.
+:::
+
+$$
+\begin{aligned}
+&y \sim \text{Bernoulli}(p) \\
+&\underbrace{\text{logit}}_{\color{#C0392B}{\textstyle\mathclap{\text{link function}}}}(p) = \beta_0 + \beta_1 x
+\end{aligned}
+$$
+
+::: {.column-margin}
+No se transforma el dato. Se transforma su **media**, la probabilidad *p*.
+
+El logit de un 0 o de un 1 no existe: es infinito. El de una probabilidad de 0,3 sí.
+
+El modelo lineal es un caso particular: distribución normal y la media sin transformar.
+:::
+
+El logit es el logaritmo de los *odds*:
+
+$$
+\text{logit}(p) = \log\underbrace{\left(\frac{p}{1 - p}\right)}_{\color{#C0392B}{\textstyle\text{odds}}}
+$$
+
+Los ***odds*** son la probabilidad de que algo pase dividida entre la probabilidad de que no pase. Así que el modelo dice esto:
+
+$$
+\log\left(\frac{p}{1 - p}\right) = \beta_0 + \beta_1 x
+$$
+
+```{r}
+#| label: plogis
+
+# plogis() es la función logística: convierte cualquier número en uno
+# entre 0 y 1
+plogis(c(-2, 0, 2))
+```
+
+```{r}
+#| label: bernoulli-widget
+#| echo: false
+#| results: asis
+
+# interactive figure (HTML + JS, in widgets/): the dose of the slider gives
+# the log-odds (a straight line), plogis() turns them into p and the 0 or 1
+# of that patient comes out of a Bernoulli with that p. The line is the one
+# of the figure of "El problema": its two coefficients go into the widget
+# from the model fitted there
+bernoulli_html <- readLines(con = "widgets/bernoulli_widget.html",
+                            encoding = "UTF-8", warn = FALSE)
+bernoulli_js <- readLines(con = "widgets/bernoulli_widget.js", encoding = "UTF-8",
+                          warn = FALSE)
+curva_b0 <- formatC(coef(logistica_figura)[["(Intercept)"]], digits = 10,
+                    format = "f")
+curva_b1 <- formatC(coef(logistica_figura)[["dosis_mg"]], digits = 10,
+                    format = "f")
+bernoulli_html <- sub(pattern = "B0_FROM_R", replacement = curva_b0,
+                      x = bernoulli_html, fixed = TRUE)
+bernoulli_html <- sub(pattern = "B1_FROM_R", replacement = curva_b1,
+                      x = bernoulli_html, fixed = TRUE)
+
+# the script goes inside the div, so the widget is a single element of the page
+script_at <- grep(pattern = "JS:", x = bernoulli_html, fixed = TRUE)
+bernoulli_html[script_at] <- paste0("<script>\n",
+                                    paste(bernoulli_js, collapse = "\n"),
+                                    "\n</script>")
+cat("```{=html}\n", paste(bernoulli_html, collapse = "\n"), "\n```\n", sep = "")
+```
+
+::: {.column-margin}
+El deslizador cambia la dosis. A la izquierda, la recta da los *log-odds* de esa dosis. En el centro, `plogis()` los convierte en la *p*. A la derecha, el 0 o el 1 de ese paciente sale de una Bernoulli con esa *p*.
+:::
+
+# ¿Por qué *log-odds* y no *odds*?
+
+```{r}
+#| label: odds-table
+
+# odds: cuántas veces pasa por cada vez que no pasa.
+# log-odds: el logaritmo de los odds
+tabla_odds <- tibble(probabilidad = seq(from = 0.1, to = 0.9, by = 0.1)) |>
+  mutate(odds = probabilidad / (1 - probabilidad),
+         log_odds = log(odds))
+```
+
+```{r}
+#| label: odds-table-formatted
+#| echo: false
+
+# the table as Winter (2019, table 12.1) prints it: the odds as "x a 1", the
+# log-odds with their sign and the row of 0.5 in bold. Decimal comma, as in
+# the text. &minus; is the HTML minus sign
+tabla_odds |>
+  mutate(fila_media = near(probabilidad, 0.5),
+         probabilidad = formatC(probabilidad, format = "f", digits = 1,
+                                decimal.mark = ","),
+         odds = paste(as.character(round(odds, digits = 2)), "a 1"),
+         log_odds = if_else(near(log_odds, 0), "0.00",
+                            sprintf("%+.2f", log_odds)),
+         across(.cols = c(odds, log_odds),
+                .fns = \(x) str_replace(x, fixed("."), ",")),
+         log_odds = str_replace(log_odds, fixed("-"), "&minus;"),
+         across(.cols = c(probabilidad, odds, log_odds),
+                .fns = \(x) if_else(fila_media, paste0("**", x, "**"), x))) |>
+  select(!fila_media) |>
+  knitr::kable(col.names = c("Probabilidad", "*Odds*", "*Log-odds*"),
+               align = c("l", "l", "r"))
+```
+
+::: {.column-margin}
+Una probabilidad de 0,5 son unos *odds* de 1 y unos *log-odds* de 0.
+
+*Log-odds* positivos: más probable que sí. Negativos: más probable que no.
+
+Los *log-odds* son simétricos: 0,2 y 0,8 dan -1,39 y +1,39.
+:::
+
+```{r}
+#| label: odds-figure
+#| echo: false
+#| layout-ncol: 2
+#| fig-width: 4
+#| fig-height: 3.2
+
+# the nine probabilities of the table (tabla_odds, the points) and the curve
+# that joins them
+curva_odds <- tibble(probabilidad = seq(from = 0.1, to = 0.9, by = 0.005)) |>
+  mutate(odds     = probabilidad / (1 - probabilidad),
+         log_odds = log(odds))
+
+# odds against probability: a probability of 0.5 is odds of 1
+ggplot(data = curva_odds, mapping = aes(x = probabilidad, y = odds)) +
+  geom_hline(yintercept = 1, linetype = "dashed", colour = "grey60") +
+  geom_vline(xintercept = 0.5, linetype = "dashed", colour = "grey60") +
+  geom_line(linewidth = 1) +
+  geom_point(data = tabla_odds, shape = 21, fill = "white", size = 2.6,
+             stroke = 1) +
+  scale_x_continuous(breaks = seq(from = 0.1, to = 0.9, by = 0.2)) +
+  scale_y_continuous(breaks = c(0, 1, 3, 5, 7, 9)) +
+  labs(x = "Probabilidad", y = "Odds") +
+  theme_classic(base_size = 13)
+
+# log-odds against probability: a probability of 0.5 is log-odds of 0
+ggplot(data = curva_odds, mapping = aes(x = probabilidad, y = log_odds)) +
+  geom_hline(yintercept = 0, linetype = "dashed", colour = "grey60") +
+  geom_vline(xintercept = 0.5, linetype = "dashed", colour = "grey60") +
+  geom_line(linewidth = 1) +
+  geom_point(data = tabla_odds, shape = 21, fill = "white", size = 2.6,
+             stroke = 1) +
+  scale_x_continuous(breaks = seq(from = 0.1, to = 0.9, by = 0.2)) +
+  scale_y_continuous(breaks = -2:2) +
+  labs(x = "Probabilidad", y = "Log-odds") +
+  theme_classic(base_size = 13)
+```
+
+## Conversión entre *log-odds* y probabilidad
+
+```{r}
+#| label: plogis-examples
+
+# De log-odds a probabilidad: plogis(), la función logística
+plogis(c(-2, 0, 2))
+```
+
+```{r}
+#| label: logit-widget-plogis
+#| echo: false
+#| results: asis
+
+# the widget (HTML + JS) lives in widgets/. Its first half, the slider of
+# plogis(), goes above the diagram. Each half has two columns: log-odds on
+# the left and probability on the right, like the two words of the diagram
+logit_html <- readLines(con = "widgets/logit_widget.html", encoding = "UTF-8",
+                        warn = FALSE)
+logit_js <- readLines(con = "widgets/logit_widget.js", encoding = "UTF-8",
+                      warn = FALSE)
+split_at <- grep(pattern = "SPLIT", x = logit_html)
+logit_top <- logit_html[seq_len(split_at - 1)]
+logit_bottom <- logit_html[(split_at + 1):length(logit_html)]
+cat("```{=html}\n", paste(logit_top, collapse = "\n"), "\n```\n", sep = "")
+```
+
+```{r}
+#| label: logistic-logit-diagram
+#| echo: false
+#| fig-width: 6
+#| fig-height: 2.6
+
+# two words and two arrows (after Winter, 2019, figure 12.5). Above, from
+# log-odds to probability: plogis(). Below, the way back: qlogis().
+# No expansion and no margin: the two words are at exactly 25 % and 75 % of
+# the width, under and over the two columns of the widget
+ggplot() +
+  annotate(geom = "text", x = 0, y = 0, label = "log-odds", size = 6.5) +
+  annotate(geom = "text", x = 2, y = 0, label = "probabilidad", size = 6.5) +
+  annotate(geom = "path", x = c(0, 0, 2, 2), y = c(0.3, 0.75, 0.75, 0.3),
+           linewidth = 1, arrow = punta) +
+  annotate(geom = "text", x = 1, y = 0.97, label = "plogis()",
+           family = "mono", fontface = "bold", size = 5.5) +
+  annotate(geom = "path", x = c(2, 2, 0, 0), y = c(-0.3, -0.75, -0.75, -0.3),
+           linewidth = 1, arrow = punta) +
+  annotate(geom = "text", x = 1, y = -0.97, label = "qlogis()",
+           family = "mono", fontface = "bold", size = 5.5) +
+  coord_cartesian(xlim = c(-1, 3), ylim = c(-1.15, 1.15), expand = FALSE) +
+  theme_void() +
+  theme(plot.margin = margin(t = 0, r = 0, b = 0, l = 0))
+```
+
+```{r}
+#| label: logit-widget-qlogis
+#| echo: false
+#| results: asis
+
+# the second half, the slider of qlogis(), goes below the diagram. The script
+# goes inside its div, so this half is a single element of the page
+script_at <- grep(pattern = "JS:", x = logit_bottom, fixed = TRUE)
+logit_bottom[script_at] <- paste0("<script>\n", paste(logit_js, collapse = "\n"),
+                                  "\n</script>")
+cat("```{=html}\n", paste(logit_bottom, collapse = "\n"), "\n```\n", sep = "")
+```
+
+```{r}
+#| label: qlogis
+
+# De probabilidad a log-odds: qlogis(), la función logit. Deshace lo que
+# hace plogis()
+qlogis(c(0.12, 0.5, 0.88))
+```
+
+# El modelo: `glm()`
+
+```{r}
+#| label: alivio-head
+
+# Los datos: una fila por paciente. alivio vale 1 (hay alivio) o 0 (no lo hay)
+head(data_alivio, n = 10)
+```
+
+```{r}
+#| label: alivio-glm
+#| attr-source: 'data-code-mark="glm|family = binomial"'
+
+# Centrar la dosis: a cada dosis se le resta la media. Así el intercepto es el
+# de un paciente con la dosis media, no el de uno con 0 mg
+data_alivio <- data_alivio |>
+  mutate(dosis_c = dosis_mg - mean(dosis_mg))
+
+# glm() en lugar de lm(), y family = binomial
+alivio_glm <- glm(alivio ~ 1 + dosis_c, data = data_alivio, family = binomial)
+
+round(coef(summary(alivio_glm)), digits = 3)
+```
+
+## Lo que predice el modelo
+
+```{r}
+#| label: predictions-figure
+#| echo: false
+#| layout-ncol: 2
+#| fig-width: 4
+#| fig-height: 3.2
+
+red <- "#C0392B"
+intercepto <- coef(alivio_glm)[["(Intercept)"]]
+pendiente <- coef(alivio_glm)[["dosis_c"]]
+dosis_media <- mean(data_alivio$dosis_mg)
+
+# what the model predicts over the whole range of doses: in log-odds (a
+# straight line) and in probability (the same line after plogis())
+curva <- tibble(dosis_mg = seq(from = 0, to = 40, by = 0.5)) |>
+  mutate(log_odds = intercepto + pendiente * (dosis_mg - dosis_media),
+         probabilidad = plogis(log_odds))
+
+# the intercept is the prediction with the mean dose (dosis_c = 0). The slope
+# is drawn as a step from there: 10 mg to the right, and what the line goes up
+paso <- 10
+subida <- pendiente * paso
+p_media <- plogis(intercepto)
+p_paso <- plogis(intercepto + subida)
+
+# the two scales of the dose: mg below and, above, the centred dose that is
+# in the model (dosis_c = dosis_mg - mean). The 0 above is the mean dose
+# (the formula goes without its argument name: it is "trans" before ggplot2
+# 3.5.0 and "transform" after)
+eje_centrado <- sec_axis(~ . - dosis_media, name = "dosis_c",
+                         breaks = seq(from = -20, to = 20, by = 10))
+escala_dosis <- scale_x_continuous(breaks = seq(from = 0, to = 40, by = 10),
+                                   sec.axis = eje_centrado)
+etiqueta_media <- paste(format(round(dosis_media, digits = 1), nsmall = 1),
+                        "mg")
+
+# left: log-odds. The intercept and the slope are numbers of this scale
+ggplot(data = curva, mapping = aes(x = dosis_mg, y = log_odds)) +
+  geom_line(linewidth = 1) +
+  annotate(geom = "segment", x = dosis_media, xend = dosis_media, y = -Inf,
+           yend = Inf, linetype = "dashed", colour = red) +
+  annotate(geom = "segment", x = -Inf, xend = dosis_media, y = intercepto,
+           yend = intercepto, linetype = "dashed", colour = red) +
+  annotate(geom = "segment", x = dosis_media, xend = dosis_media + paso,
+           y = intercepto, yend = intercepto, colour = red, linewidth = 0.8) +
+  annotate(geom = "segment", x = dosis_media + paso, xend = dosis_media + paso,
+           y = intercepto, yend = intercepto + subida, colour = red,
+           linewidth = 0.8) +
+  annotate(geom = "point", x = dosis_media, y = intercepto, colour = red,
+           size = 3) +
+  annotate(geom = "text", x = dosis_media - 1, y = intercepto + 0.45,
+           label = paste("Intercepto:", format(round(intercepto, digits = 3),
+                                               nsmall = 3)),
+           colour = red, fontface = "italic", hjust = 1, size = 3.8) +
+  annotate(geom = "text", x = dosis_media + paso / 2, y = intercepto - 0.35,
+           label = paste(paso, "mg"), colour = red, fontface = "italic",
+           size = 3.8) +
+  annotate(geom = "text", x = dosis_media + paso + 0.8,
+           y = intercepto + subida / 2,
+           label = paste0("+", format(round(subida, digits = 2), nsmall = 2)),
+           colour = red, fontface = "italic", hjust = 0, size = 3.8) +
+  annotate(geom = "text", x = dosis_media + 0.8, y = -1.7,
+           label = etiqueta_media, colour = red, fontface = "italic",
+           hjust = 0, size = 3.8) +
+  escala_dosis +
+  labs(x = "Dosis (mg)", y = "Log-odds de alivio") +
+  theme_classic(base_size = 13) +
+  theme(axis.title.x.top = element_text(family = "mono"))
+
+# right: probability. The same point and the same step after plogis(), on
+# top of the patients (the jitter is the one of the first figure)
+ggplot(data = data_alivio, mapping = aes(x = dosis_mg, y = alivio)) +
+  geom_point(position = puntos, colour = "grey60", alpha = 0.7) +
+  geom_line(data = curva, mapping = aes(y = probabilidad), linewidth = 1) +
+  annotate(geom = "segment", x = dosis_media, xend = dosis_media, y = -Inf,
+           yend = Inf, linetype = "dashed", colour = red) +
+  annotate(geom = "segment", x = -Inf, xend = dosis_media, y = p_media,
+           yend = p_media, linetype = "dashed", colour = red) +
+  annotate(geom = "segment", x = dosis_media, xend = dosis_media + paso,
+           y = p_media, yend = p_media, colour = red, linewidth = 0.8) +
+  annotate(geom = "segment", x = dosis_media + paso, xend = dosis_media + paso,
+           y = p_media, yend = p_paso, colour = red, linewidth = 0.8) +
+  annotate(geom = "point", x = dosis_media, y = p_media, colour = red,
+           size = 3) +
+  annotate(geom = "text", x = dosis_media - 1, y = p_media + 0.08,
+           label = format(round(p_media, digits = 2), nsmall = 2),
+           colour = red, fontface = "italic", hjust = 1, size = 3.8) +
+  annotate(geom = "text", x = dosis_media + paso / 2, y = p_media - 0.07,
+           label = paste(paso, "mg"), colour = red, fontface = "italic",
+           size = 3.8) +
+  annotate(geom = "text", x = dosis_media + paso + 0.8,
+           y = (p_media + p_paso) / 2,
+           label = paste0("+", format(round(p_paso - p_media, digits = 2),
+                                      nsmall = 2)),
+           colour = red, fontface = "italic", hjust = 0, size = 3.8) +
+  annotate(geom = "text", x = dosis_media + 0.8, y = 0.2,
+           label = etiqueta_media, colour = red, fontface = "italic",
+           hjust = 0, size = 3.8) +
+  escala_dosis +
+  scale_y_continuous(breaks = c(0, 0.5, 1), limits = c(-0.06, 1.06)) +
+  labs(x = "Dosis (mg)", y = "Probabilidad de alivio") +
+  theme_classic(base_size = 13) +
+  theme(axis.title.x.top = element_text(family = "mono"))
+```
+
+::: {.column-margin}
+A la izquierda, lo que predice el modelo en *log-odds*: una recta. A la derecha, lo mismo en probabilidad, con los pacientes en gris.
+
+Abajo, la dosis en mg. Arriba, la dosis centrada que entra en el modelo, `dosis_c`. Su 0 es la dosis media.
+
+El punto rojo es el **intercepto**: los *log-odds* de alivio con la dosis media (`r format(round(dosis_media, digits = 1), nsmall = 1, decimal.mark = ",")` mg). Son `r format(round(intercepto, digits = 3), nsmall = 3, decimal.mark = ",")`, una probabilidad de `r format(round(p_media, digits = 2), nsmall = 2, decimal.mark = ",")`.
+
+El escalón rojo es la **pendiente**: cada mg más suma `r format(round(pendiente, digits = 3), nsmall = 3, decimal.mark = ",")` *log-odds*. Con 10 mg más, `r format(round(subida, digits = 2), nsmall = 2, decimal.mark = ",")`. En probabilidad, ese mismo paso sube `r format(round(p_paso - p_media, digits = 2), nsmall = 2, decimal.mark = ",")`.
+:::
+
+# Leer la salida
+
+```{r}
+#| label: alivio-read
+
+round(coef(summary(alivio_glm)), digits = 3)
+```
+
+::: {.column-margin}
+Los coeficientes están en *log-odds*.
+
+**Intercepto**, positivo: con la dosis media es más probable que haya alivio.
+
+**`dosis_c`**, positivo: cada mg más sube los *log-odds* de alivio. La probabilidad sube con la dosis.
+
+El test es una *z*, no una *t*.
+:::
+
+Para hablar de probabilidades se calcula la predicción en *log-odds* y se pasa por `plogis()`:
+
+```{r}
+#| label: alivio-literals-check
+#| include: false
+
+# the next chunk has the coefficients typed by hand (0.575 and 0.128), as read
+# from the output. If the model changes, the render stops here
+stopifnot(all(round(unname(coef(alivio_glm)), digits = 3) == c(0.575, 0.128)))
+```
+
+```{r}
+#| label: alivio-probabilities
+
+# La probabilidad de alivio con la dosis media: dosis_c vale 0
+plogis(0.575)
+
+# Con 10 mg más que la media
+plogis(0.575 + 0.128 * 10)
+
+# El efecto de 10 mg más, en probabilidad
+plogis(0.575 + 0.128 * 10) - plogis(0.575)
+```
+
+::: {.column-margin}
+Las dos primeras están en rojo en la figura de la derecha.
+
+El mismo cambio de dosis no cambia siempre igual la probabilidad. En el centro de la curva sube mucho. Cerca de 0 y de 1, poco.
+
+Por eso el coeficiente se da en *log-odds* y las probabilidades, para dosis concretas.
+:::
+
+::: {.callout-warning}
+Reportar siempre el modelo completo, con su intercepto. Sin el intercepto no se puede interpretar la pendiente.
+:::
+
+```{r}
+#| label: alivio-tab-model
+
+# install.packages("sjPlot")
+# tab_model() resume el modelo en una tabla, con el formato de un artículo.
+# transform = NULL deja los coeficientes en log-odds, como en summary()
+sjPlot::tab_model(alivio_glm,
+                  transform = NULL)
+```
+
+# Visualizar el modelo
+
+Para ver el efecto de la dosis, lo más claro es dibujar lo que predice el modelo:
+
+```{r}
+#| label: alivio-ggpredict
+#| fig-width: 5.5
+#| fig-height: 3.4
+
+# install.packages("ggeffects")
+# ggpredict() calcula lo que predice el modelo para cada dosis, ya en
+# probabilidad, con su intervalo de confianza. plot() lo dibuja
+alivio_prediction <- ggeffects::ggpredict(alivio_glm,
+                                          terms = "dosis_c [all]")
+
+plot(alivio_prediction)
+```
+
+::: {.column-margin}
+La curva que predice el modelo, con su intervalo de confianza.
+
+El eje x es la dosis centrada: el 0 es la dosis media.
+:::
+
+# Comprobar el modelo
+
+Es una buena costumbre con cualquier modelo generalizado. Se comparan los datos que hay con los datos que generaría el modelo. Si la distribución o la *link function* no son las adecuadas, se ve aquí.
+
+```{r}
+#| label: check-linear
+#| fig-width: 6.5
+#| fig-height: 3.4
+
+# install.packages(c("performance", "see"))
+# El modelo lineal: en verde, los datos; en azul, los que generaría el modelo
+performance::check_predictions(alivio_lm)
+```
+
+::: {.column-margin}
+El modelo lineal genera datos con forma de campana, entre -1 y 2. Los datos son dos picos, en 0 y en 1.
+
+Este modelo no sabe generar datos como los nuestros.
+:::
+
+```{r}
+#| label: check-logistic
+#| fig-width: 6.5
+#| fig-height: 3.4
+
+# El modelo logístico
+performance::check_predictions(alivio_glm)
+```
+
+::: {.column-margin}
+El modelo logístico genera ceros y unos, y en la cantidad que hay en los datos.
+
+Es la primera figura de `performance::check_model()`, que enseña además el resto de comprobaciones.
+:::
+
+# Resumen
+
+::: {.column-page-right}
+| | La respuesta | La distribución | La *link function* | Los coeficientes están en | Para volver | En R |
+|------------|---------------|--------------|------------|-------------------|------------|--------------------|
+| Modelo lineal | Un número continuo | Normal | Ninguna | Las unidades de la respuesta | No hace falta | `lm()`, `lmer()` |
+| Logístico | 0 o 1 | Bernoulli | Logit | *Log-odds* | `plogis()` | `family = binomial` |
+| Poisson | Un conteo | Poisson | Logaritmo | Logaritmo del conteo | `exp()` | `family = poisson` |
+:::
+
+# Bonus: distribuciones para tiempos de reacción
+
+Lindeløv (2019) enseña nueve distribuciones para tiempos de reacción, con deslizadores para mover sus parámetros: [Reaction time distributions: an interactive overview](https://lindeloev.shinyapps.io/shiny-rt/).
+
+En `glmer()` la distribución se elige con el argumento `family`. No están todas:
+
+| Distribución | Con `lme4` |
+|:---|:---|
+| Gaussian (normal) | `lmer()` |
+| Ex-Gaussian | No |
+| Skew normal | No |
+| Shifted log-normal | `lmer()` con `log(rt)`, sin el *shift* |
+| Shifted inverse Gaussian | `glmer(family = inverse.gaussian)`, sin el *shift* |
+| Wiener diffusion | No |
+| Linear Ballistic Accumulator | No |
+| Gamma | `glmer(family = Gamma)` |
+| Shifted Weibull | No |
+
+::: {.column-margin}
+La página usa `brms`, que tiene más familias.
+:::
+
+::: {.callout-warning}
+McElreath (2020, p. 314) advierte contra la *histomancy*: elegir la distribución mirando el histograma de la respuesta.
+:::
+
+# Referencias
+
+Lindeløv, J. K. (2019). *Reaction time distributions: An interactive overview*. <https://lindeloev.shinyapps.io/shiny-rt/>
+
+McElreath, R. (2020). *Statistical rethinking: A Bayesian course with examples in R and Stan* (2.ª ed.). Chapman and Hall/CRC. <https://doi.org/10.1201/9780429029608>
+
+Winter, B. (2019). *Statistics for linguists: An introduction using R*. Routledge. <https://doi.org/10.4324/9781315165547>
+
+# Session information
+
+```{r}
+#| label: session-info
+#| code-fold: true
+
+sessionInfo()
+```
+
+```{=html}
+<script>
+// Notas al margen a la altura de la salida que explican.
+// - Por defecto, una nota que va después de un bloque con salida de texto
+//   se coloca a la altura de la primera línea de esa salida (no del código).
+// - Una nota con el atributo data-output-line="texto" se coloca a la altura
+//   de la línea de la salida que contiene ese texto.
+// - Una nota con el atributo data-code-line="texto" se coloca a la altura de
+//   la línea del código que contiene ese texto.
+// - Una nota con el atributo data-figure-top="0.62" se coloca a esa altura
+//   de la figura anterior (0 = arriba del todo, 1 = abajo del todo).
+// - Una nota con el atributo data-math-row="2" se coloca a la altura de la
+//   fila 2 de la ecuación anterior.
+// Si no hay salida o no encuentra la línea, la nota se queda donde la pone
+// Quarto.
+// La nota se baja con padding-top y no con margin-top: Quarto recoloca las
+// notas al margen por su cuenta y borra el margin-top que encuentra.
+(function () {
+  function textTop(code, text) {
+    var walker = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
+    var node;
+    while ((node = walker.nextNode())) {
+      var start = text === null ? node.nodeValue.search(/\S/) :
+        node.nodeValue.indexOf(text);
+      if (start >= 0) {
+        var range = document.createRange();
+        range.setStart(node, start);
+        range.setEnd(node, start + 1);
+        return range.getBoundingClientRect().top;
+      }
+    }
+    return null;
+  }
+  function moveDown(element, top) {
+    if (top === null) { return; }
+    var delta = top - element.getBoundingClientRect().top;
+    if (delta > 0) { element.style.paddingTop = delta + "px"; }
+  }
+  function alignMarginNotes() {
+    var containers = document.querySelectorAll(".column-margin.column-container");
+    containers.forEach(function (container) {
+      var cell = container.previousElementSibling;
+      var onMath = container.querySelectorAll("[data-math-row]");
+      if (cell && onMath.length) {
+        var rows = cell.querySelectorAll("mjx-mtr");
+        onMath.forEach(function (note) { note.style.paddingTop = "0px"; });
+        onMath.forEach(function (note) {
+          var row = rows[parseInt(note.getAttribute("data-math-row"), 10) - 1];
+          if (row) { moveDown(note, row.getBoundingClientRect().top); }
+        });
+        return;
+      }
+      if (!cell || !cell.classList.contains("cell")) { return; }
+      var onFigure = container.querySelectorAll("[data-figure-top]");
+      var image = cell.querySelector(".cell-output-display img");
+      if (onFigure.length && image) {
+        onFigure.forEach(function (note) { note.style.paddingTop = "0px"; });
+        onFigure.forEach(function (note) {
+          var box = image.getBoundingClientRect();
+          var share = parseFloat(note.getAttribute("data-figure-top"));
+          moveDown(note, box.top + share * box.height);
+        });
+        return;
+      }
+      var code = cell.querySelector(".cell-output-stdout pre code");
+      if (!code) { return; }
+      var anchored = container.querySelectorAll(
+        "[data-output-line], [data-code-line]"
+      );
+      var source = cell.querySelector("div.sourceCode pre code");
+      var first = container.firstElementChild;
+      if (first) { first.style.paddingTop = "0px"; }
+      anchored.forEach(function (note) { note.style.paddingTop = "0px"; });
+      if (anchored.length) {
+        anchored.forEach(function (note) {
+          if (note.hasAttribute("data-code-line") && source) {
+            moveDown(note, textTop(source, note.getAttribute("data-code-line")));
+          } else {
+            moveDown(note, textTop(code, note.getAttribute("data-output-line")));
+          }
+        });
+      } else if (first) {
+        moveDown(first, textTop(code, null));
+      }
+    });
+  }
+  window.addEventListener("load", alignMarginNotes);
+  window.addEventListener("resize", alignMarginNotes);
+  if (window.ResizeObserver) {
+    new ResizeObserver(alignMarginNotes).observe(document.body);
+  }
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(alignMarginNotes);
+  }
+  // las ecuaciones se dibujan un poco después de cargar la página
+  [500, 1500, 3000].forEach(function (wait) {
+    window.setTimeout(alignMarginNotes, wait);
+  });
+})();
+</script>
+```
+
+```{=html}
+<style>
+/* Lo nuevo de un bloque de código: fondo rojo suave y letra roja */
+.code-new { background-color: #fbe4e0; color: #c0392b; font-weight: 600; }
+</style>
+<script>
+// Destacar lo nuevo de un bloque de código.
+// - El bloque lleva la opción
+//     #| attr-source: 'data-code-mark="glm|family = binomial"'
+//   con los textos que hay que destacar, separados por |.
+// - Se destaca cada aparición del texto como palabra entera ("glm" no se
+//   destaca dentro de "alivio_glm") y fuera de los comentarios.
+(function () {
+  var WORD = /[A-Za-z0-9_.]/;
+  function markBlock(block) {
+    var code = block.querySelector("pre code");
+    if (!code) { return; }
+    // el texto del código, trozo a trozo. Los comentarios se cambian por
+    // espacios para que no cuenten y las posiciones no se muevan
+    var walker = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
+    var pieces = [], text = "", node;
+    while ((node = walker.nextNode())) {
+      var value = node.nodeValue;
+      pieces.push({ node: node, start: text.length, length: value.length });
+      text += node.parentElement.closest("span.co") ?
+        value.replace(/[^\n]/g, " ") : value;
+    }
+    // dónde está cada texto que hay que destacar
+    var found = [];
+    block.getAttribute("data-code-mark").split("|").forEach(function (phrase) {
+      var from = text.indexOf(phrase);
+      while (phrase && from >= 0) {
+        var to = from + phrase.length;
+        var before = from > 0 ? text.charAt(from - 1) : " ";
+        var after = to < text.length ? text.charAt(to) : " ";
+        var whole = !(WORD.test(phrase.charAt(0)) && WORD.test(before)) &&
+          !(WORD.test(phrase.charAt(phrase.length - 1)) && WORD.test(after));
+        if (whole) { found.push([from, to]); }
+        from = text.indexOf(phrase, to);
+      }
+    });
+    // de atrás hacia delante, para que al partir un trozo no cambien las
+    // posiciones de lo que queda por destacar
+    found.sort(function (a, b) { return b[0] - a[0]; });
+    found.forEach(function (span) {
+      for (var i = pieces.length - 1; i >= 0; i--) {
+        var piece = pieces[i];
+        var from = Math.max(span[0], piece.start) - piece.start;
+        var to = Math.min(span[1], piece.start + piece.length) - piece.start;
+        if (from >= to) { continue; }
+        var range = document.createRange();
+        range.setStart(piece.node, from);
+        range.setEnd(piece.node, to);
+        var mark = document.createElement("span");
+        mark.className = "code-new";
+        range.surroundContents(mark);
+      }
+    });
+  }
+  Array.prototype.forEach.call(
+    document.querySelectorAll("div.sourceCode[data-code-mark]"), markBlock
+  );
+})();
+</script>
+```
+
+```{=html}
+<style>
+/* Modo presentación: lo que todavía no se ha revelado queda en fantasma */
+.pm-step { transition: opacity 0.25s ease; }
+.pm-ghost { opacity: 0.21; }
+/* la parte de la salida, del código o de la ecuación de la que habla la nota
+   que se acaba de revelar */
+.pm-hl { background-color: #fff1b8; color: #b22222; }
+mjx-mtr.pm-hl { color: inherit; }
+#pm-badge {
+  position: fixed; right: 14px; bottom: 12px; z-index: 2000;
+  font-size: 0.75rem; color: #666666; background: rgba(255, 255, 255, 0.9);
+  border: 1px solid #dddddd; border-radius: 4px; padding: 3px 9px;
+}
+</style>
+<script>
+// Modo presentación. Tecla P: activar o salir. Con el modo activo, todo lo
+// que queda por debajo se ve en fantasma (21 %) y cada pulsación de la
+// flecha derecha (o la barra espaciadora) revela el paso siguiente; la
+// flecha izquierda vuelve atrás. Un paso es un párrafo, un punto de una
+// lista, un bloque de código, su salida o una figura. Los títulos aparecen
+// con el primer paso de su sección.
+// Las notas al margen: una nota sin ancla aparece con lo que explica. Una
+// nota anclada (a una línea de la salida, a una fila de una ecuación o a una
+// altura de una figura) es un paso propio y, al aparecer, se resalta la
+// parte de la que habla. Una nota anclada a una línea del código aparece con
+// el código, con esa línea resaltada.
+// Si la nota lleva además data-output-columns="texto", de la salida solo se
+// resaltan las columnas de la tabla, desde la que empieza por ese texto
+// hasta la última (por ejemplo, las desviaciones típicas y la correlación).
+// Sin activar, el documento se ve entero.
+(function () {
+  var steps = [];       // cada paso: los elementos que se revelan juntos
+  var pending = [];     // títulos que esperan al paso siguiente
+  var index = 0;        // cuántos pasos están revelados
+  var codeStep = null;  // el paso del último bloque de código
+  var active = false;
+  var badge = null;
+  var ANCHORS = "[data-output-line], [data-code-line], [data-figure-top], " +
+    "[data-math-row]";
+
+  function addStep(element) {
+    var group = pending.concat([element]);
+    pending = [];
+    group.forEach(function (el) { el.classList.add("pm-step"); });
+    steps.push(group);
+  }
+  function visit(el) {
+    var tag = el.tagName;
+    if (tag === "SCRIPT" || tag === "STYLE" || el.id === "title-block-header") {
+      return;
+    }
+    if (tag === "SECTION") {
+      Array.prototype.forEach.call(el.children, visit);
+    } else if (/^H[1-6]$/.test(tag)) {
+      pending.push(el);
+    } else if (el.classList.contains("cell")) {
+      // el código y cada salida, por separado
+      Array.prototype.forEach.call(el.children, function (child) {
+        addStep(child);
+        if (child.querySelector("pre.sourceCode")) {
+          codeStep = steps.length - 1;
+        }
+      });
+    } else if (tag === "UL" || tag === "OL") {
+      Array.prototype.forEach.call(el.children, addStep);
+    } else if (el.classList.contains("column-margin")) {
+      if (!steps.length || pending.length) {
+        addStep(el);
+        return;
+      }
+      var anchored = el.querySelectorAll(ANCHORS);
+      if (!anchored.length) {
+        // nota sin ancla: aparece con lo que explica
+        el.classList.add("pm-step");
+        steps[steps.length - 1].push(el);
+        return;
+      }
+      Array.prototype.forEach.call(anchored, function (note) {
+        note.classList.add("pm-step");
+        if (note.hasAttribute("data-code-line") && codeStep !== null) {
+          steps[codeStep].push(note);
+        } else {
+          steps.push([note]);
+        }
+      });
+    } else {
+      addStep(el);
+    }
+  }
+  function collect() {
+    var root = document.getElementById("quarto-document-content");
+    if (!root) { return; }
+    Array.prototype.forEach.call(root.children, visit);
+    if (pending.length) { addStep(pending.pop()); }
+  }
+
+  // ---- que resaltar con cada nota anclada ---------------------------------
+  function annotated(note) {
+    var container = note.closest(".column-container");
+    return container ? container.previousElementSibling : null;
+  }
+  function outputLines(note) {
+    var cell = annotated(note);
+    var code = cell ? cell.querySelector(".cell-output-stdout pre code") : null;
+    if (!code) { return []; }
+    if (!code.getAttribute("data-pm-lines")) {
+      // una vez: cada línea de la salida en su propio span
+      var lines = code.textContent.split("\n");
+      code.textContent = "";
+      lines.forEach(function (line, i) {
+        var span = document.createElement("span");
+        span.className = "pm-line";
+        span.textContent = line;
+        code.appendChild(span);
+        if (i < lines.length - 1) {
+          code.appendChild(document.createTextNode("\n"));
+        }
+      });
+      code.setAttribute("data-pm-lines", "1");
+    }
+    var spans = code.querySelectorAll(".pm-line");
+    var text = note.getAttribute("data-output-line");
+    var start = -1;
+    for (var i = 0; i < spans.length; i += 1) {
+      if (spans[i].textContent.indexOf(text) >= 0) { start = i; break; }
+    }
+    if (start < 0) { return []; }
+    // la línea y las que siguen, hasta una línea en blanco o una de guiones
+    var found = [spans[start]];
+    for (var j = start + 1; j < spans.length; j += 1) {
+      var line = spans[j].textContent;
+      if (line.trim() === "" || line.indexOf("---") === 0) { break; }
+      found.push(spans[j]);
+    }
+    var column = note.getAttribute("data-output-columns");
+    return column ? columnParts(found, column) : found;
+  }
+  // Solo unas columnas de la tabla: desde la columna cuya cabecera empieza
+  // por ese texto hasta el final de la cabecera. Las filas de la tabla son
+  // las líneas que siguen a la cabecera y empiezan por un espacio (así las
+  // escribe lme4). La primera que no empieza por un espacio ya no es tabla.
+  function columnParts(lines, text) {
+    var header = -1;
+    var from = -1;
+    for (var i = 0; i < lines.length && header < 0; i += 1) {
+      from = lines[i].textContent.indexOf(text);
+      if (from >= 0) { header = i; }
+    }
+    if (header < 0) { return lines; }
+    var to = lines[header].textContent.length;
+    var parts = [];
+    for (var j = header; j < lines.length; j += 1) {
+      if (j > header && lines[j].textContent.charAt(0) !== " ") { break; }
+      parts.push(linePart(lines[j], from, to));
+    }
+    return parts;
+  }
+  // el trozo de una línea entre dos posiciones, en su propio span (una vez)
+  function linePart(line, from, to) {
+    var part = line.querySelector(".pm-part");
+    if (part) { return part; }
+    var content = line.textContent;
+    part = document.createElement("span");
+    part.className = "pm-part";
+    part.textContent = content.slice(from, to);
+    line.textContent = "";
+    line.appendChild(document.createTextNode(content.slice(0, from)));
+    line.appendChild(part);
+    line.appendChild(document.createTextNode(content.slice(to)));
+    return part;
+  }
+  function codeLine(note) {
+    var cell = annotated(note);
+    var source = cell ? cell.querySelector("div.sourceCode pre code") : null;
+    if (!source) { return []; }
+    var text = note.getAttribute("data-code-line");
+    var walker = document.createTreeWalker(source, NodeFilter.SHOW_TEXT);
+    var node;
+    while ((node = walker.nextNode())) {
+      if (node.nodeValue.indexOf(text) >= 0) {
+        var line = node.parentElement.closest("span[id^='cb']");
+        return line ? [line] : [];
+      }
+    }
+    return [];
+  }
+  function mathRow(note) {
+    var block = annotated(note);
+    var rows = block ? block.querySelectorAll("mjx-mtr") : [];
+    var row = rows[parseInt(note.getAttribute("data-math-row"), 10) - 1];
+    return row ? [row] : [];
+  }
+  function highlight() {
+    Array.prototype.forEach.call(
+      document.querySelectorAll(".pm-hl"),
+      function (el) { el.classList.remove("pm-hl"); }
+    );
+    if (!active || index === 0) { return; }
+    steps[index - 1].forEach(function (el) {
+      var targets = [];
+      if (el.hasAttribute("data-output-line")) {
+        targets = outputLines(el);
+      } else if (el.hasAttribute("data-code-line")) {
+        targets = codeLine(el);
+      } else if (el.hasAttribute("data-math-row")) {
+        targets = mathRow(el);
+      }
+      targets.forEach(function (target) { target.classList.add("pm-hl"); });
+    });
+  }
+
+  function render() {
+    steps.forEach(function (group, i) {
+      group.forEach(function (el) {
+        el.classList.toggle("pm-ghost", active && i >= index);
+      });
+    });
+    highlight();
+    if (badge) { badge.style.display = active ? "block" : "none"; }
+  }
+  function bringIntoView(group) {
+    var box = group[group.length - 1].getBoundingClientRect();
+    var top = group[0].getBoundingClientRect().top;
+    if (box.bottom > window.innerHeight * 0.85 || top < 70) {
+      window.scrollTo({
+        top: window.scrollY + top - window.innerHeight * 0.25,
+        behavior: "smooth"
+      });
+    }
+  }
+  function start() {
+    // lo que ya queda por encima de la ventana se da por revelado
+    index = 0;
+    while (index < steps.length &&
+           steps[index][0].getBoundingClientRect().top < 100) {
+      index += 1;
+    }
+    active = true;
+    render();
+  }
+  function move(delta) {
+    var next = Math.max(0, Math.min(steps.length, index + delta));
+    if (next === index) { return; }
+    index = next;
+    render();
+    if (index > 0) { bringIntoView(steps[index - 1]); }
+  }
+  document.addEventListener("keydown", function (event) {
+    var target = event.target;
+    if (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) { return; }
+    if (event.metaKey || event.ctrlKey || event.altKey) { return; }
+    if (event.key === "p" || event.key === "P") {
+      if (active) { active = false; render(); } else { start(); }
+      return;
+    }
+    if (!active) { return; }
+    if (event.key === "ArrowRight" || event.key === " " ||
+        event.key === "PageDown") {
+      event.preventDefault();
+      move(1);
+    } else if (event.key === "ArrowLeft" || event.key === "PageUp") {
+      event.preventDefault();
+      move(-1);
+    } else if (event.key === "Escape") {
+      active = false;
+      render();
+    } else if (event.key === "F5" || event.key === "b" || event.key === ".") {
+      // botones de un mando de presentación (iniciar, pantalla en negro):
+      // con el modo activo no hacen nada, para no recargar la página
+      event.preventDefault();
+    }
+  });
+  window.addEventListener("load", function () {
+    collect();
+    badge = document.createElement("div");
+    badge.id = "pm-badge";
+    badge.textContent = "Modo presentación: → avanzar, ← volver, P salir";
+    badge.style.display = "none";
+    document.body.appendChild(badge);
+  });
+})();
+</script>
+```

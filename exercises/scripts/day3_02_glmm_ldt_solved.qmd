@@ -1,0 +1,307 @@
+---
+title: "Aciertos y errores en la tarea de decisión léxica (versión resuelta)"
+abstract: |
+  El modelo lineal generalizado mixto con los datos de la clase: la proporción de aciertos en cada frecuencia, el modelo logístico mixto con `glmer()`, el paso de log-odds a probabilidad, el modelo en una tabla y en una figura, la comprobación de lo que predice, el test de razón de verosimilitudes y las pendientes variables.
+author: "Filip Andras — CIMCYC, Universidad de Granada"
+date: today
+lang: es
+format:
+  html:
+    theme: cosmo
+    toc: true
+    toc-location: left
+    embed-resources: true
+    include-in-header:
+      - text: |
+          <style>
+          /* no horizontal scrollbar on wide console output (required) */
+          pre, pre code { white-space: pre-wrap; word-wrap: break-word; }
+          </style>
+execute:
+  warning: false
+  message: false
+---
+
+# Antes de empezar
+
+Abre antes el proyecto `exercises.Rproj`: `here()` busca los datos desde ahí. Ejecuta este bloque primero: carga los paquetes.
+
+```{r}
+#| label: setup
+
+# install.packages(c("tidyverse", "here", "lme4"))
+library(tidyverse)
+library(here)    # rutas desde la raíz del proyecto (exercises.Rproj)
+library(lme4)    # glmer()
+
+options(scipen = 999, width = 80)  # sin notación científica
+
+# Si no está abierto el proyecto exercises.Rproj, here() apunta a otra carpeta y no encuentra los datos: mejor parar aquí con un mensaje claro
+if (!file.exists(here("exercises.Rproj"))) {
+  stop("Abre el proyecto exercises.Rproj (carpeta exercises) y vuelve a ejecutar el bloque.")
+}
+```
+
+# Los datos
+
+Los aciertos y los errores de la tarea de decisión léxica del Día 1, `ldt_accuracy.csv`. Una fila por ensayo: todas las palabras, con aciertos y errores. `correcto` vale 1 si la respuesta fue correcta y 0 si no. Los participantes son los mismos 27 del análisis del tiempo de respuesta.
+
+```{r}
+#| label: ldt-accuracy-data
+
+ldt_acc <- read_csv(file = here("data", "processed_data", "ldt_accuracy.csv"),
+                    show_col_types = FALSE)
+
+glimpse(ldt_acc, width = 70)
+```
+
+```{r}
+#| label: ldt-view
+
+# View() abre los datos en una pestaña de RStudio
+View(ldt_acc)
+```
+
+```{r}
+#| label: ldt-figure
+#| fig-width: 5
+#| fig-height: 3.4
+
+# La proporción de aciertos de cada participante con cada frecuencia
+aciertos <- ldt_acc |>
+  summarise(proporcion = mean(correcto),
+            .by = c(participante, frecuencia_palabra))
+
+# Cada punto gris es un participante. Los puntos negros son las medias
+ggplot(data = aciertos,
+       mapping = aes(x = frecuencia_palabra, y = proporcion)) +
+  geom_jitter(width = 0.12, height = 0, colour = "grey60", size = 2) +
+  stat_summary(fun = mean, geom = "line", mapping = aes(group = 1)) +
+  stat_summary(fun = mean, geom = "point", size = 4) +
+  labs(x = "Frecuencia de la palabra", y = "Proporcion de aciertos") +
+  theme_classic(base_size = 14)
+```
+
+# Ejercicio 1. Los aciertos en cada frecuencia
+
+Calcula, para cada frecuencia de la palabra, cuántos ensayos hay, cuántos son aciertos y la proporción de aciertos.
+
+¿Con qué palabras se acierta más?
+
+```{r}
+#| label: solved-proportions
+
+# La media de una variable de 0 y 1 es la proporción de unos
+aciertos_por_frecuencia <- ldt_acc |>
+  summarise(ensayos = n(),
+            aciertos = sum(correcto),
+            proporcion = mean(correcto),
+            .by = frecuencia_palabra)
+
+print(aciertos_por_frecuencia)
+
+# Se acierta más con las palabras de frecuencia alta: el 97 % frente al 89 %.
+```
+
+# Ejercicio 2. Codificar la frecuencia: *deviation coding* (-0.5 / +0.5)
+
+Crea en `ldt_acc` la columna `frecuencia_dev`, con -0.5 para la frecuencia alta y +0.5 para la baja.
+
+```{r}
+#| label: ex2-coding
+
+ldt_acc <- ldt_acc |>
+  mutate(frecuencia_dev = if_else(frecuencia_palabra == "alta", -0.5, 0.5))
+
+# Comprobar la codificación: alta con -0.5 y baja con 0.5
+xtabs(~ frecuencia_palabra + frecuencia_dev, data = ldt_acc)
+```
+
+# Ejercicio 3. El modelo logístico mixto
+
+Ajusta con `glmer()` y `family = binomial` el modelo de siempre, con `correcto` como variable dependiente y un intercepto variable por participante y otro por palabra. Guárdalo en `acc_model` y mira su `summary()`.
+
+¿En qué unidades están los coeficientes? ¿Qué dice el signo de la pendiente?
+
+```{r}
+#| label: ex3-logistic
+
+# glmer() en lugar de lmer(), y family = binomial: la variable dependiente vale 0 o 1.
+# Lo demás se escribe igual.
+acc_model <- glmer(correcto ~ 1 + frecuencia_dev +
+                     (1 | participante) +
+                     (1 | estimulo),
+                   data = ldt_acc, family = binomial)
+
+summary(acc_model)
+
+# Los coeficientes están en log-odds, no en proporción de aciertos.
+# El intercepto, 3.39, son los log-odds de acertar en la media de las dos frecuencias.
+# La pendiente, -1.55, es la diferencia entre baja y alta: es negativa, así que con las palabras de frecuencia baja se acierta menos.
+```
+
+# Ejercicio 4. De *log-odds* a probabilidad
+
+Con `plogis()` y los coeficientes de la salida del ejercicio 3, pasa a probabilidad el intercepto y la predicción del modelo para cada frecuencia.
+
+¿Qué probabilidad de acertar predice el modelo en cada frecuencia?
+
+```{r}
+#| label: ex4-literals-check
+#| include: false
+
+# El bloque siguiente tiene los coeficientes escritos a mano (3.390 y -1.555),
+# leídos en la salida del ejercicio 3. Si el modelo cambia, el render se para aquí
+stopifnot(all(round(unname(fixef(acc_model)), digits = 3) == c(3.390, -1.555)))
+```
+
+```{r}
+#| label: ex4-probabilities
+
+# Los coeficientes se leen en la salida del ejercicio 3: 3.390 y -1.555.
+# plogis() pasa de log-odds a probabilidad.
+# La media de las dos frecuencias: frecuencia_dev vale 0
+plogis(3.390)
+
+# Frecuencia alta: frecuencia_dev vale -0.5
+plogis(3.390 - 1.555 * -0.5)
+
+# Frecuencia baja: frecuencia_dev vale +0.5
+plogis(3.390 - 1.555 * 0.5)
+
+# El modelo predice 0.985 en frecuencia alta y 0.932 en baja.
+```
+
+# Ejercicio 5. El modelo en una tabla
+
+Resume `acc_model` con `sjPlot::tab_model()` y `transform = NULL`.
+
+¿Qué hay en la tabla además de los efectos fijos?
+
+```{r}
+#| label: ex5-table
+#| html-table-processing: none
+
+# install.packages("sjPlot")
+# tab_model() resume el modelo en una tabla, con el formato de un artículo.
+# transform = NULL deja los coeficientes en log-odds, como en summary()
+sjPlot::tab_model(acc_model,
+                  transform = NULL)
+
+# Arriba, los efectos fijos con su intervalo de confianza y su p-valor.
+# Debajo, los efectos aleatorios: las varianzas de los interceptos variables y cuántos participantes y palabras hay.
+```
+
+# Ejercicio 6. Visualizar el modelo
+
+Calcula lo que predice `acc_model` en cada frecuencia con `ggeffects::ggemmeans()` y `terms = "frecuencia_dev [all]"`. Se usa igual que `ggpredict()`. Dibújalo con `plot()`.
+
+¿En qué escala está el eje y? ¿Coincide con el ejercicio 4?
+
+```{r}
+#| label: ex6-figure
+#| fig-width: 5.5
+#| fig-height: 3.4
+
+# install.packages(c("ggeffects", "emmeans"))
+# ggemmeans() calcula lo que predice el modelo en cada frecuencia, ya en
+# probabilidad, con su intervalo de confianza. plot() lo dibuja
+acc_prediction <- ggeffects::ggemmeans(acc_model,
+                                       terms = "frecuencia_dev [all]")
+
+print(acc_prediction)
+
+plot(acc_prediction)
+
+# El eje y está en probabilidad, no en log-odds.
+# A la izquierda, la frecuencia alta (-0.5). A la derecha, la baja (+0.5).
+# Son las probabilidades del ejercicio 4, 0.985 y 0.932, ahora con su intervalo de confianza.
+```
+
+# Ejercicio 7. Comprobar el modelo
+
+Compara con `plot(performance::check_predictions())` los datos que hay con los que generaría `acc_model`.
+
+¿Genera el modelo ceros y unos como los que hay?
+
+```{r}
+#| label: ex7-check
+#| fig-width: 6.5
+#| fig-height: 3.4
+
+# install.packages(c("performance", "see"))
+# En verde, los datos que hay.
+# En azul, los que generaría el modelo.
+# Con un modelo de glmer() hace falta plot() alrededor: sin él, la figura sale vacía.
+plot(performance::check_predictions(acc_model))
+
+# El modelo genera ceros y unos, en la cantidad que hay.
+```
+
+# Ejercicio 8. El p-valor de la frecuencia
+
+Ajusta el modelo nulo, sin la frecuencia como efecto fijo y con la misma estructura aleatoria. Guárdalo en `acc_null` y compáralo con `acc_model` usando `anova()`.
+
+¿Es significativo el efecto de la frecuencia?
+
+```{r}
+#| label: ex8-lrt
+
+# glmer() no tiene el argumento REML: siempre ajusta con máxima verosimilitud
+acc_null <- glmer(correcto ~ 1 +
+                    (1 | participante) +
+                    (1 | estimulo),
+                  data = ldt_acc, family = binomial)
+
+# Likelihood Ratio Test (LRT)
+anova(acc_null, acc_model)
+
+# La diferencia entre los dos modelos es un parámetro, el efecto fijo de la frecuencia.
+# Es significativo: chi2(1) = 8.78, p = .003.
+```
+
+# Ejercicio 9. Pendientes variables por participante
+
+Añade a `acc_model` una pendiente variable de `frecuencia_dev` por participante. Guárdalo en `acc_slopes`. Después ajusta el mismo modelo sin la correlación, con la doble barra, guárdalo en `acc_zcp` y mira su `VarCorr()` y sus dimensiones con `summary(rePCA())`.
+
+¿Sale algún aviso? ¿Cuánto vale la desviación típica de la pendiente sin la correlación?
+
+¿Con cuántos componentes llega a 1 la proporción acumulada por participante? ¿Qué modelo queda?
+
+```{r}
+#| label: ex9-slopes
+#| message: true
+
+# glmer() avisa: boundary (singular) fit.
+# La correlación sale 1.00.
+acc_slopes <- glmer(correcto ~ 1 + frecuencia_dev +
+                      (1 + frecuencia_dev | participante) +
+                      (1 | estimulo),
+                    data = ldt_acc, family = binomial)
+
+VarCorr(acc_slopes)
+
+# Sin la correlación, la pendiente por participante sale casi 0
+acc_zcp <- glmer(correcto ~ 1 + frecuencia_dev +
+                   (1 + frecuencia_dev || participante) +
+                   (1 | estimulo),
+                 data = ldt_acc, family = binomial)
+
+VarCorr(acc_zcp)
+
+# Por participante, la proporción acumulada llega a 1 con el primer componente: los datos sostienen una dimensión de dos
+summary(rePCA(acc_zcp))
+
+# La varianza de la pendiente vale cero y se quita: es el paso 2 del Día 2.
+# Los datos no sostienen esa pendiente: con 86 errores en total hay muy poca información sobre cómo cambia el efecto de un participante a otro.
+# El modelo final es acc_model, con los dos interceptos.
+```
+
+# Session information
+
+```{r}
+#| label: session-info
+#| code-fold: true
+
+sessionInfo()
+```

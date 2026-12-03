@@ -1,0 +1,748 @@
+---
+title: "3.2 · Codificación de contrastes: un ejemplo clínico"
+subtitle: "Schad, Vasishth, Hohenstein y Kliegl (2020)"
+abstract: |
+  Un ensayo cruzado con un analgésico, con un modelo mixto: *treatment*, *repeated* y la tendencia con un término cuadrático.
+author: "Filip Andras — CIMCYC, Universidad de Granada"
+date: today
+date-format: "D MMMM YYYY"
+lang: es
+format:
+  html:
+    theme: cosmo
+    toc: true
+    toc-location: left
+    toc-depth: 3
+    embed-resources: true
+    code-fold: false     # tutorial: el código se muestra siempre
+    code-tools: true
+    fig-format: retina   # 2x para pantallas HiDPI; cada figura se muestra a su tamaño de diseño
+    grid:
+      body-width: 780px     # ~85 caracteres de prosa; 80 de código sin partir
+      sidebar-width: 220px
+      margin-width: 400px   # figuras al margen (Tufte)
+    include-in-header:
+      - text: |
+          <style>
+          /* no horizontal scrollbar on wide console output (required) */
+          pre, pre code { white-space: pre-wrap; word-wrap: break-word; }
+          /* rendered output (results/console): grey left edge. Code chunks left unstyled. */
+          div.cell-output, div.cell-output-stdout {
+            border-left: 4px solid #bdbdbd;
+            border-radius: 4px;
+            background-color: #fcfcfc;
+            padding-left: 0.6em;
+            margin-top: 0.3em;
+          }
+          /* figures: no box (Tufte-like margin figures) */
+          div.cell-output-display { border-left: none; background-color: transparent; padding-left: 0; }
+          /* contrast matrices on a soft salmon background */
+          .contrast-matrix div.cell-output-stdout { background-color: rgba(250, 128, 114, 0.2); }
+          /* margin notes: space between paragraphs (Quarto removes it by default) */
+          .column-margin.column-container p { margin-bottom: 0.7em; }
+          .column-margin.column-container p:last-child { margin-bottom: 0; }
+          /* comments inside code chunks: green */
+          code span.co { color: #2e7d32 !important; }
+          </style>
+execute:
+  echo: true
+  warning: false
+  message: false
+---
+
+```{r}
+#| label: setup
+
+# install.packages(c("tidyverse", "lmerTest", "MASS", "ggeffects"))
+library(tidyverse)
+library(lmerTest)  # lmer() con p-valores para los efectos fijos
+
+options(scipen = 999, width = 120)
+```
+
+Segunda parte. Las codificaciones del tutorial de Schad, Vasishth, Hohenstein y Kliegl (2020) en un ejemplo clínico con un modelo mixto.
+
+# Un ejemplo clínico con un modelo mixto
+
+Un ensayo cruzado con un analgésico. Cuarenta pacientes reciben, en semanas distintas, placebo y tres dosis: 10, 20 y 40 mg. Cada vez puntúan su dolor de 0 a 100. Los datos son simulados.
+
+```{r}
+#| label: analgesia-data
+#| code-fold: true
+
+set.seed(42)
+
+# Cada paciente tiene su propio nivel de dolor: se aparta de la media con una
+# desviación típica de 12 puntos
+pacientes <- tibble(paciente            = sprintf("pac%02d", 1:40),
+                    desviacion_paciente = rnorm(n = 40, mean = 0, sd = 12))
+
+# Cada paciente pasa por las cuatro dosis. El dolor medio con cada una es 60,
+# 46, 40 y 52: baja hasta los 20 mg y vuelve a subir con 40 mg. Cada medida
+# lleva un ruido con desviación típica de 8 puntos
+niveles_dosis <- c("placebo", "10 mg", "20 mg", "40 mg")
+
+data_analgesia <- expand_grid(paciente = pacientes$paciente,
+                              dosis    = niveles_dosis) |>
+  left_join(pacientes, by = "paciente") |>
+  mutate(media_dosis = case_when(dosis == "placebo" ~ 60,
+                                 dosis == "10 mg"   ~ 46,
+                                 dosis == "20 mg"   ~ 40,
+                                 dosis == "40 mg"   ~ 52),
+         dolor    = round(media_dosis + desviacion_paciente +
+                            rnorm(n = n(), mean = 0, sd = 8)),
+         dolor    = pmax(dolor, 0),  # la escala no baja de 0
+         dosis    = factor(dosis, levels = niveles_dosis),
+         dosis_mg = replace_na(as.numeric(str_extract(dosis, "[0-9]+")), 0)) |>
+  select(paciente, dosis, dosis_mg, dolor)
+```
+
+```{r}
+#| label: analgesia-glimpse
+
+glimpse(data_analgesia)
+
+# El dolor medio con cada dosis
+data_analgesia |>
+  summarise(media = mean(dolor), .by = dosis)
+```
+
+```{r}
+#| label: analgesia-figure
+#| code-fold: true
+#| fig-width: 5.5
+#| fig-height: 3.4
+
+# En gris, una línea por paciente. En negro, la media con cada dosis
+ggplot(data = data_analgesia, mapping = aes(x = dosis, y = dolor)) +
+  geom_line(mapping = aes(group = paciente), colour = "grey80",
+            linewidth = 0.3) +
+  stat_summary(fun = mean, geom = "point", size = 4) +
+  stat_summary(mapping = aes(group = 1), fun = mean, geom = "line",
+               linewidth = 1) +
+  labs(x = "Dosis", y = "Dolor (0-100)") +
+  theme_classic(base_size = 14)
+```
+
+::: {.column-margin}
+En gris, cada paciente. En negro, la media con cada dosis. El dolor baja hasta los 20 mg y vuelve a subir con 40 mg: una U.
+:::
+
+## *Treatment*: cada dosis frente al placebo
+
+Es la pregunta habitual de un ensayo clínico. El placebo es el primer nivel del factor, así que es la referencia.
+
+```{r}
+#| label: analgesia-treatment-matrix
+#| classes: contrast-matrix
+
+# contrast matrix
+contrasts(data_analgesia$dosis)
+```
+
+```{r}
+#| label: analgesia-treatment
+
+dolor_treatment <- lmer(dolor ~ 1 + dosis +
+                          (1 | paciente),
+                        data = data_analgesia)
+
+summary(dolor_treatment)
+```
+
+::::: {.column-margin}
+::: {data-output-line="Fixed effects:"}
+**Intercepto**: el dolor medio con placebo, `r round(fixef(dolor_treatment)[["(Intercept)"]], 1)`.
+
+Cada coeficiente es una dosis menos el placebo: `r round(fixef(dolor_treatment)[["dosis10 mg"]], 1)`, `r round(fixef(dolor_treatment)[["dosis20 mg"]], 1)` y `r round(fixef(dolor_treatment)[["dosis40 mg"]], 1)` puntos.
+
+No dice si 40 mg alivia más que 20 mg.
+:::
+:::::
+
+## *Repeated*: ¿sirve de algo subir la dosis?
+
+```{r}
+#| label: analgesia-sdif
+
+contrasts(data_analgesia$dosis) <- MASS::contr.sdif(4)
+
+dolor_sdif <- lmer(dolor ~ 1 + dosis +
+                     (1 | paciente),
+                   data = data_analgesia)
+
+summary(dolor_sdif)
+```
+
+::::: {.column-margin}
+::: {data-output-line="Fixed effects:"}
+**`dosis2-1`**: 10 mg menos placebo, `r round(fixef(dolor_sdif)[["dosis2-1"]], 1)` puntos.
+
+**`dosis3-2`**: 20 mg menos 10 mg, `r round(fixef(dolor_sdif)[["dosis3-2"]], 1)` puntos.
+
+**`dosis4-3`**: 40 mg menos 20 mg, `r round(fixef(dolor_sdif)[["dosis4-3"]], 1)` puntos. Doblar la dosis de 20 a 40 mg no alivia más: el dolor vuelve a subir.
+:::
+:::::
+
+## La tendencia: `contr.poly()` o un término cuadrático
+
+```{r}
+#| label: analgesia-quadratic
+
+# dosis_mg es la dosis como número: 0, 10, 20 y 40.
+# I() hace que ^2 sea elevar al cuadrado y no un símbolo de la fórmula
+dolor_quadratic <- lmer(dolor ~ 1 + dosis_mg + I(dosis_mg^2) +
+                          (1 | paciente),
+                        data = data_analgesia)
+
+summary(dolor_quadratic)
+```
+
+::::: {.column-margin}
+::: {data-output-line="Fixed effects:"}
+**`dosis_mg`**, negativo: con las dosis bajas, el dolor baja al subir la dosis.
+
+**`I(dosis_mg^2)`**, positivo: la bajada se frena y el dolor vuelve a subir. Es la U que se ve en la figura.
+
+Este modelo usa dos coeficientes para las cuatro dosis, no tres. Ya no es el mismo modelo que los anteriores.
+:::
+:::::
+
+Para ver el efecto de la dosis, lo más claro es dibujar lo que predice el modelo:
+
+```{r}
+#| label: analgesia-ggpredict
+
+# install.packages("ggeffects")
+# ggpredict() calcula lo que predice el modelo para cada dosis, de 0 a 40 mg,
+# con su intervalo de confianza
+dolor_prediction <- ggeffects::ggpredict(dolor_quadratic,
+                                         terms = "dosis_mg [0:40]")
+```
+
+```{r}
+#| label: analgesia-prediction-figure
+#| code-fold: true
+#| fig-width: 5.5
+#| fig-height: 3.4
+
+# La predicción del modelo (la curva roja, con su intervalo de confianza)
+# encima de los datos de la primera figura: cada paciente en gris y la media
+# con cada dosis en negro. El eje x es la dosis en mg: 40 mg queda a su
+# distancia real de las otras dosis
+ggplot(data = data_analgesia, mapping = aes(x = dosis_mg, y = dolor)) +
+  geom_line(mapping = aes(group = paciente), colour = "grey80",
+            linewidth = 0.3) +
+  geom_ribbon(data = dolor_prediction,
+              mapping = aes(x = x, y = predicted, ymin = conf.low,
+                            ymax = conf.high),
+              fill = "#C0392B", alpha = 0.2) +
+  geom_line(data = dolor_prediction, mapping = aes(x = x, y = predicted),
+            colour = "#C0392B", linewidth = 1) +
+  stat_summary(mapping = aes(group = 1), fun = mean, geom = "line",
+               linewidth = 1) +
+  stat_summary(fun = mean, geom = "point", size = 4) +
+  scale_x_continuous(breaks = c(0, 10, 20, 40), labels = niveles_dosis) +
+  labs(x = "Dosis", y = "Dolor (0-100)") +
+  theme_classic(base_size = 14)
+```
+
+::: {.column-margin}
+En rojo, la curva que predice el modelo para un paciente medio, con su intervalo de confianza. En gris, cada paciente. En negro, la media con cada dosis.
+
+Una U: el dolor baja con las primeras dosis, toca fondo hacia los `r round(-fixef(dolor_quadratic)[["dosis_mg"]] / (2 * fixef(dolor_quadratic)[["I(dosis_mg^2)"]]))` mg y vuelve a subir.
+:::
+
+# Ejemplo extra: la correlación entre interceptos y pendientes
+
+Otro ensayo simulado con el mismo diseño. En este, el dolor baja en línea recta con la dosis, y los pacientes con más dolor con placebo son los que más bajan.
+
+```{r}
+#| label: extra-data
+#| code-fold: true
+
+set.seed(13)
+
+# Cada paciente se aparta de la media en dos cosas: en su dolor con placebo
+# (su intercepto) y en cuánto le cambia el dolor por cada mg (su pendiente).
+# Las dos desviaciones están correlacionadas: -0.7
+dt_intercepto <- 12
+dt_pendiente  <- 0.25
+correlacion   <- -0.7
+covarianza    <- correlacion * dt_intercepto * dt_pendiente
+
+# La matriz de varianzas y covarianzas de las dos desviaciones
+sigma <- matrix(c(dt_intercepto^2, covarianza,
+                  covarianza,      dt_pendiente^2),
+                nrow = 2)
+
+# mvrnorm(), del paquete MASS: dos desviaciones por paciente, sacadas de una
+# normal bivariante. Con empirical = TRUE, las desviaciones típicas y la
+# correlación de las 40 parejas son exactamente las que se piden
+desviaciones <- MASS::mvrnorm(n = 40, mu = c(0, 0), Sigma = sigma,
+                              empirical = TRUE)
+
+# Los mismos códigos de paciente que en el ejemplo anterior: pac01 ... pac40
+pacientes_extra <- tibble(paciente = pacientes$paciente,
+                          desviacion_intercepto = desviaciones[, 1],
+                          desviacion_pendiente = desviaciones[, 2])
+
+# El dolor de cada paciente con cada dosis: su intercepto (60 de media), su
+# pendiente (-0.5 puntos por mg de media) y un ruido con desviación típica de 5
+data_extra <- expand_grid(paciente = pacientes_extra$paciente,
+                          dosis_mg = c(0, 10, 20, 40)) |>
+  left_join(pacientes_extra, by = "paciente") |>
+  mutate(dolor = round((60 + desviacion_intercepto) +
+                         (-0.5 + desviacion_pendiente) * dosis_mg +
+                         rnorm(n = n(), mean = 0, sd = 5))) |>
+  select(paciente, dosis_mg, dolor)
+```
+
+```{r}
+#| label: extra-glimpse
+
+glimpse(data_extra)
+```
+
+```{r}
+#| label: extra-figure
+#| code-fold: true
+#| fig-width: 5.5
+#| fig-height: 3.4
+
+# En gris, una línea por paciente. En negro, la media con cada dosis
+ggplot(data = data_extra, mapping = aes(x = dosis_mg, y = dolor)) +
+  geom_line(mapping = aes(group = paciente), colour = "grey70",
+            linewidth = 0.3) +
+  stat_summary(mapping = aes(group = 1), fun = mean, geom = "line",
+               linewidth = 1) +
+  stat_summary(fun = mean, geom = "point", size = 4) +
+  scale_x_continuous(breaks = c(0, 10, 20, 40), labels = niveles_dosis) +
+  labs(x = "Dosis", y = "Dolor (0-100)") +
+  theme_classic(base_size = 14)
+```
+
+::: {.column-margin}
+En gris, cada paciente. En negro, la media con cada dosis. Los pacientes que salen de más arriba bajan más.
+:::
+
+```{r}
+#| label: extra-slopes
+
+# Un intercepto y una pendiente de dosis_mg para cada paciente
+extra_slopes <- lmer(dolor ~ 1 + dosis_mg +
+                       (1 + dosis_mg | paciente),
+                     data = data_extra)
+
+summary(extra_slopes)
+```
+
+::::: {.column-margin}
+::: {data-output-line="Random effects:" data-output-columns="Std.Dev."}
+**`(Intercept)`**, `r round(attr(VarCorr(extra_slopes)$paciente, "stddev")[["(Intercept)"]], 1)`: cuánto se diferencian los pacientes en su dolor con placebo.
+
+**`dosis_mg`**, `r round(attr(VarCorr(extra_slopes)$paciente, "stddev")[["dosis_mg"]], 2)`: cuánto se diferencian en su pendiente, en puntos por mg.
+
+**`Corr`**, `r round(attr(VarCorr(extra_slopes)$paciente, "correlation")[1, 2], 2)`: la correlación entre los interceptos y las pendientes. Es negativa. Los pacientes con el intercepto más alto tienen la pendiente más negativa: los que tienen más dolor con placebo son los que más bajan con la dosis.
+:::
+:::::
+
+# Referencias
+
+Schad, D. J., Vasishth, S., Hohenstein, S., & Kliegl, R. (2020). How to capitalize on a priori contrasts in linear (mixed) models: A tutorial. *Journal of Memory and Language, 110*, 104038. <https://doi.org/10.1016/j.jml.2019.104038>
+
+# Session information
+
+```{r}
+#| label: session-info
+#| code-fold: true
+
+sessionInfo()
+```
+
+```{=html}
+<script>
+// Notas al margen a la altura de la salida que explican.
+// - Por defecto, una nota que va después de un bloque con salida de texto
+//   se coloca a la altura de la primera línea de esa salida (no del código).
+// - Una nota con el atributo data-output-line="texto" se coloca a la altura
+//   de la línea de la salida que contiene ese texto.
+// - Una nota con el atributo data-code-line="texto" se coloca a la altura de
+//   la línea del código que contiene ese texto.
+// - Una nota con el atributo data-figure-top="0.62" se coloca a esa altura
+//   de la figura anterior (0 = arriba del todo, 1 = abajo del todo).
+// - Una nota con el atributo data-math-row="2" se coloca a la altura de la
+//   fila 2 de la ecuación anterior.
+// Si no hay salida o no encuentra la línea, la nota se queda donde la pone
+// Quarto.
+// La nota se baja con padding-top y no con margin-top: Quarto recoloca las
+// notas al margen por su cuenta y borra el margin-top que encuentra.
+(function () {
+  function textTop(code, text) {
+    var walker = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
+    var node;
+    while ((node = walker.nextNode())) {
+      var start = text === null ? node.nodeValue.search(/\S/) :
+        node.nodeValue.indexOf(text);
+      if (start >= 0) {
+        var range = document.createRange();
+        range.setStart(node, start);
+        range.setEnd(node, start + 1);
+        return range.getBoundingClientRect().top;
+      }
+    }
+    return null;
+  }
+  function moveDown(element, top) {
+    if (top === null) { return; }
+    var delta = top - element.getBoundingClientRect().top;
+    if (delta > 0) { element.style.paddingTop = delta + "px"; }
+  }
+  function alignMarginNotes() {
+    var containers = document.querySelectorAll(".column-margin.column-container");
+    containers.forEach(function (container) {
+      var cell = container.previousElementSibling;
+      var onMath = container.querySelectorAll("[data-math-row]");
+      if (cell && onMath.length) {
+        var rows = cell.querySelectorAll("mjx-mtr");
+        onMath.forEach(function (note) { note.style.paddingTop = "0px"; });
+        onMath.forEach(function (note) {
+          var row = rows[parseInt(note.getAttribute("data-math-row"), 10) - 1];
+          if (row) { moveDown(note, row.getBoundingClientRect().top); }
+        });
+        return;
+      }
+      if (!cell || !cell.classList.contains("cell")) { return; }
+      var onFigure = container.querySelectorAll("[data-figure-top]");
+      var image = cell.querySelector(".cell-output-display img");
+      if (onFigure.length && image) {
+        onFigure.forEach(function (note) { note.style.paddingTop = "0px"; });
+        onFigure.forEach(function (note) {
+          var box = image.getBoundingClientRect();
+          var share = parseFloat(note.getAttribute("data-figure-top"));
+          moveDown(note, box.top + share * box.height);
+        });
+        return;
+      }
+      var code = cell.querySelector(".cell-output-stdout pre code");
+      if (!code) { return; }
+      var anchored = container.querySelectorAll(
+        "[data-output-line], [data-code-line]"
+      );
+      var source = cell.querySelector("div.sourceCode pre code");
+      var first = container.firstElementChild;
+      if (first) { first.style.paddingTop = "0px"; }
+      anchored.forEach(function (note) { note.style.paddingTop = "0px"; });
+      if (anchored.length) {
+        anchored.forEach(function (note) {
+          if (note.hasAttribute("data-code-line") && source) {
+            moveDown(note, textTop(source, note.getAttribute("data-code-line")));
+          } else {
+            moveDown(note, textTop(code, note.getAttribute("data-output-line")));
+          }
+        });
+      } else if (first) {
+        moveDown(first, textTop(code, null));
+      }
+    });
+  }
+  window.addEventListener("load", alignMarginNotes);
+  window.addEventListener("resize", alignMarginNotes);
+  if (window.ResizeObserver) {
+    new ResizeObserver(alignMarginNotes).observe(document.body);
+  }
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(alignMarginNotes);
+  }
+  // las ecuaciones se dibujan un poco después de cargar la página
+  [500, 1500, 3000].forEach(function (wait) {
+    window.setTimeout(alignMarginNotes, wait);
+  });
+})();
+</script>
+```
+
+```{=html}
+<style>
+/* Modo presentación: lo que todavía no se ha revelado queda en fantasma */
+.pm-step { transition: opacity 0.25s ease; }
+.pm-ghost { opacity: 0.21; }
+/* la parte de la salida, del código o de la ecuación de la que habla la nota
+   que se acaba de revelar */
+.pm-hl { background-color: #fff1b8; color: #b22222; }
+mjx-mtr.pm-hl { color: inherit; }
+#pm-badge {
+  position: fixed; right: 14px; bottom: 12px; z-index: 2000;
+  font-size: 0.75rem; color: #666666; background: rgba(255, 255, 255, 0.9);
+  border: 1px solid #dddddd; border-radius: 4px; padding: 3px 9px;
+}
+</style>
+<script>
+// Modo presentación. Tecla P: activar o salir. Con el modo activo, todo lo
+// que queda por debajo se ve en fantasma (21 %) y cada pulsación de la
+// flecha derecha (o la barra espaciadora) revela el paso siguiente; la
+// flecha izquierda vuelve atrás. Un paso es un párrafo, un punto de una
+// lista, un bloque de código, su salida o una figura. Los títulos aparecen
+// con el primer paso de su sección.
+// Las notas al margen: una nota sin ancla aparece con lo que explica. Una
+// nota anclada (a una línea de la salida, a una fila de una ecuación o a una
+// altura de una figura) es un paso propio y, al aparecer, se resalta la
+// parte de la que habla. Una nota anclada a una línea del código aparece con
+// el código, con esa línea resaltada.
+// Si la nota lleva además data-output-columns="texto", de la salida solo se
+// resaltan las columnas de la tabla, desde la que empieza por ese texto
+// hasta la última (por ejemplo, las desviaciones típicas y la correlación).
+// Sin activar, el documento se ve entero.
+(function () {
+  var steps = [];       // cada paso: los elementos que se revelan juntos
+  var pending = [];     // títulos que esperan al paso siguiente
+  var index = 0;        // cuántos pasos están revelados
+  var codeStep = null;  // el paso del último bloque de código
+  var active = false;
+  var badge = null;
+  var ANCHORS = "[data-output-line], [data-code-line], [data-figure-top], " +
+    "[data-math-row]";
+
+  function addStep(element) {
+    var group = pending.concat([element]);
+    pending = [];
+    group.forEach(function (el) { el.classList.add("pm-step"); });
+    steps.push(group);
+  }
+  function visit(el) {
+    var tag = el.tagName;
+    if (tag === "SCRIPT" || tag === "STYLE" || el.id === "title-block-header") {
+      return;
+    }
+    if (tag === "SECTION") {
+      Array.prototype.forEach.call(el.children, visit);
+    } else if (/^H[1-6]$/.test(tag)) {
+      pending.push(el);
+    } else if (el.classList.contains("cell")) {
+      // el código y cada salida, por separado
+      Array.prototype.forEach.call(el.children, function (child) {
+        addStep(child);
+        if (child.querySelector("pre.sourceCode")) {
+          codeStep = steps.length - 1;
+        }
+      });
+    } else if (tag === "UL" || tag === "OL") {
+      Array.prototype.forEach.call(el.children, addStep);
+    } else if (el.classList.contains("column-margin")) {
+      if (!steps.length || pending.length) {
+        addStep(el);
+        return;
+      }
+      var anchored = el.querySelectorAll(ANCHORS);
+      if (!anchored.length) {
+        // nota sin ancla: aparece con lo que explica
+        el.classList.add("pm-step");
+        steps[steps.length - 1].push(el);
+        return;
+      }
+      Array.prototype.forEach.call(anchored, function (note) {
+        note.classList.add("pm-step");
+        if (note.hasAttribute("data-code-line") && codeStep !== null) {
+          steps[codeStep].push(note);
+        } else {
+          steps.push([note]);
+        }
+      });
+    } else {
+      addStep(el);
+    }
+  }
+  function collect() {
+    var root = document.getElementById("quarto-document-content");
+    if (!root) { return; }
+    Array.prototype.forEach.call(root.children, visit);
+    if (pending.length) { addStep(pending.pop()); }
+  }
+
+  // ---- que resaltar con cada nota anclada ---------------------------------
+  function annotated(note) {
+    var container = note.closest(".column-container");
+    return container ? container.previousElementSibling : null;
+  }
+  function outputLines(note) {
+    var cell = annotated(note);
+    var code = cell ? cell.querySelector(".cell-output-stdout pre code") : null;
+    if (!code) { return []; }
+    if (!code.getAttribute("data-pm-lines")) {
+      // una vez: cada línea de la salida en su propio span
+      var lines = code.textContent.split("\n");
+      code.textContent = "";
+      lines.forEach(function (line, i) {
+        var span = document.createElement("span");
+        span.className = "pm-line";
+        span.textContent = line;
+        code.appendChild(span);
+        if (i < lines.length - 1) {
+          code.appendChild(document.createTextNode("\n"));
+        }
+      });
+      code.setAttribute("data-pm-lines", "1");
+    }
+    var spans = code.querySelectorAll(".pm-line");
+    var text = note.getAttribute("data-output-line");
+    var start = -1;
+    for (var i = 0; i < spans.length; i += 1) {
+      if (spans[i].textContent.indexOf(text) >= 0) { start = i; break; }
+    }
+    if (start < 0) { return []; }
+    // la línea y las que siguen, hasta una línea en blanco o una de guiones
+    var found = [spans[start]];
+    for (var j = start + 1; j < spans.length; j += 1) {
+      var line = spans[j].textContent;
+      if (line.trim() === "" || line.indexOf("---") === 0) { break; }
+      found.push(spans[j]);
+    }
+    var column = note.getAttribute("data-output-columns");
+    return column ? columnParts(found, column) : found;
+  }
+  // Solo unas columnas de la tabla: desde la columna cuya cabecera empieza
+  // por ese texto hasta el final de la cabecera. Las filas de la tabla son
+  // las líneas que siguen a la cabecera y empiezan por un espacio (así las
+  // escribe lme4). La primera que no empieza por un espacio ya no es tabla.
+  function columnParts(lines, text) {
+    var header = -1;
+    var from = -1;
+    for (var i = 0; i < lines.length && header < 0; i += 1) {
+      from = lines[i].textContent.indexOf(text);
+      if (from >= 0) { header = i; }
+    }
+    if (header < 0) { return lines; }
+    var to = lines[header].textContent.length;
+    var parts = [];
+    for (var j = header; j < lines.length; j += 1) {
+      if (j > header && lines[j].textContent.charAt(0) !== " ") { break; }
+      parts.push(linePart(lines[j], from, to));
+    }
+    return parts;
+  }
+  // el trozo de una línea entre dos posiciones, en su propio span (una vez)
+  function linePart(line, from, to) {
+    var part = line.querySelector(".pm-part");
+    if (part) { return part; }
+    var content = line.textContent;
+    part = document.createElement("span");
+    part.className = "pm-part";
+    part.textContent = content.slice(from, to);
+    line.textContent = "";
+    line.appendChild(document.createTextNode(content.slice(0, from)));
+    line.appendChild(part);
+    line.appendChild(document.createTextNode(content.slice(to)));
+    return part;
+  }
+  function codeLine(note) {
+    var cell = annotated(note);
+    var source = cell ? cell.querySelector("div.sourceCode pre code") : null;
+    if (!source) { return []; }
+    var text = note.getAttribute("data-code-line");
+    var walker = document.createTreeWalker(source, NodeFilter.SHOW_TEXT);
+    var node;
+    while ((node = walker.nextNode())) {
+      if (node.nodeValue.indexOf(text) >= 0) {
+        var line = node.parentElement.closest("span[id^='cb']");
+        return line ? [line] : [];
+      }
+    }
+    return [];
+  }
+  function mathRow(note) {
+    var block = annotated(note);
+    var rows = block ? block.querySelectorAll("mjx-mtr") : [];
+    var row = rows[parseInt(note.getAttribute("data-math-row"), 10) - 1];
+    return row ? [row] : [];
+  }
+  function highlight() {
+    Array.prototype.forEach.call(
+      document.querySelectorAll(".pm-hl"),
+      function (el) { el.classList.remove("pm-hl"); }
+    );
+    if (!active || index === 0) { return; }
+    steps[index - 1].forEach(function (el) {
+      var targets = [];
+      if (el.hasAttribute("data-output-line")) {
+        targets = outputLines(el);
+      } else if (el.hasAttribute("data-code-line")) {
+        targets = codeLine(el);
+      } else if (el.hasAttribute("data-math-row")) {
+        targets = mathRow(el);
+      }
+      targets.forEach(function (target) { target.classList.add("pm-hl"); });
+    });
+  }
+
+  function render() {
+    steps.forEach(function (group, i) {
+      group.forEach(function (el) {
+        el.classList.toggle("pm-ghost", active && i >= index);
+      });
+    });
+    highlight();
+    if (badge) { badge.style.display = active ? "block" : "none"; }
+  }
+  function bringIntoView(group) {
+    var box = group[group.length - 1].getBoundingClientRect();
+    var top = group[0].getBoundingClientRect().top;
+    if (box.bottom > window.innerHeight * 0.85 || top < 70) {
+      window.scrollTo({
+        top: window.scrollY + top - window.innerHeight * 0.25,
+        behavior: "smooth"
+      });
+    }
+  }
+  function start() {
+    // lo que ya queda por encima de la ventana se da por revelado
+    index = 0;
+    while (index < steps.length &&
+           steps[index][0].getBoundingClientRect().top < 100) {
+      index += 1;
+    }
+    active = true;
+    render();
+  }
+  function move(delta) {
+    var next = Math.max(0, Math.min(steps.length, index + delta));
+    if (next === index) { return; }
+    index = next;
+    render();
+    if (index > 0) { bringIntoView(steps[index - 1]); }
+  }
+  document.addEventListener("keydown", function (event) {
+    var target = event.target;
+    if (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) { return; }
+    if (event.metaKey || event.ctrlKey || event.altKey) { return; }
+    if (event.key === "p" || event.key === "P") {
+      if (active) { active = false; render(); } else { start(); }
+      return;
+    }
+    if (!active) { return; }
+    if (event.key === "ArrowRight" || event.key === " " ||
+        event.key === "PageDown") {
+      event.preventDefault();
+      move(1);
+    } else if (event.key === "ArrowLeft" || event.key === "PageUp") {
+      event.preventDefault();
+      move(-1);
+    } else if (event.key === "Escape") {
+      active = false;
+      render();
+    } else if (event.key === "F5" || event.key === "b" || event.key === ".") {
+      // botones de un mando de presentación (iniciar, pantalla en negro):
+      // con el modo activo no hacen nada, para no recargar la página
+      event.preventDefault();
+    }
+  });
+  window.addEventListener("load", function () {
+    collect();
+    badge = document.createElement("div");
+    badge.id = "pm-badge";
+    badge.textContent = "Modo presentación: → avanzar, ← volver, P salir";
+    badge.style.display = "none";
+    document.body.appendChild(badge);
+  });
+})();
+</script>
+```

@@ -1,0 +1,180 @@
+---
+title: "Conteos: la tarea de usos alternativos"
+abstract: |
+  El modelo lineal generalizado mixto con un conteo: los usos en cada contexto, el modelo de Poisson con `glmer()` y participantes anidados en tríadas, el paso del logaritmo a los usos, el modelo en una tabla y en una figura, y la comprobación de lo que predice.
+author: "Tu nombre"
+date: today
+lang: es
+format:
+  html:
+    theme: cosmo
+    toc: true
+    toc-location: left
+    embed-resources: true
+    include-in-header:
+      - text: |
+          <style>
+          /* no horizontal scrollbar on wide console output (required) */
+          pre, pre code { white-space: pre-wrap; word-wrap: break-word; }
+          </style>
+execute:
+  warning: false
+  message: false
+---
+
+# Antes de empezar
+
+Abre antes el proyecto `exercises.Rproj`: `here()` busca los archivos desde ahí. Ejecuta este bloque primero: carga los paquetes. Escribe tu código donde pone `TU_CODIGO_AQUI`.
+
+```{r}
+#| label: setup
+
+# install.packages(c("tidyverse", "here", "lme4"))
+library(tidyverse)
+library(here)    # rutas desde la raíz del proyecto (exercises.Rproj)
+library(lme4)    # lmer() y glmer()
+
+options(scipen = 999, width = 80)  # sin notación científica
+
+# Si no está abierto el proyecto exercises.Rproj, here() apunta a otra carpeta y no encuentra el script de los datos.
+if (!file.exists(here("exercises.Rproj"))) {
+  stop("Abre el proyecto exercises.Rproj (carpeta exercises) y vuelve a ejecutar el bloque.")
+}
+```
+
+# Los datos
+
+En la tarea de usos alternativos (*Alternative Uses Task*, AUT) se nombra un objeto corriente y la persona tiene que decir todos los usos que se le ocurran. Es una medida de pensamiento creativo-divergente.
+
+Noventa y seis personas hacen la tarea, con dos minutos por objeto. Los ítems son seis objetos: ladrillo, clip, zapato, botella, cuchara y manta. Las personas vienen de tres en tres: hay 32 tríadas. En la mitad de las tríadas las tres personas trabajan en grupo. En la otra mitad están en la misma sesión, pero cada una trabaja sola. La respuesta es el número de usos que dice cada persona con cada objeto. Los datos son simulados.
+
+```{r}
+#| label: usos-data
+
+# Los datos se simulan en el script day3_00_simulate_data.R.
+# source() lo ejecuta entero y deja los datos en data_usos.
+source(here("scripts", "day3_00_simulate_data.R"))
+
+glimpse(data_usos, width = 70)
+```
+
+```{r}
+#| label: usos-view
+
+# View() abre los datos en una pestaña de RStudio
+View(data_usos)
+```
+
+```{r}
+#| label: usos-figure
+#| fig-width: 5.5
+#| fig-height: 3
+
+# Cuántas veces sale cada número de usos, en cada contexto.
+# Los conteos son enteros, no bajan de 0 y tienen una cola hacia la derecha
+ggplot(data = data_usos, mapping = aes(x = usos)) +
+  geom_bar(fill = "grey45") +
+  facet_wrap(~ contexto) +
+  labs(x = "Usos", y = "Respuestas") +
+  theme_classic(base_size = 14)
+```
+
+# Ejercicio 1. Los usos en cada contexto
+
+Calcula la media y la varianza de `usos` en cada contexto.
+
+¿En qué contexto se dicen más usos? ¿Dónde es mayor la varianza?
+
+```{r}
+#| label: ex1-means
+
+# TU_CODIGO_AQUI
+```
+
+# Ejercicio 2. Codificar el contexto: *deviation coding* (-0.5 / +0.5)
+
+Crea en `data_usos` la columna `contexto_dev`, con -0.5 para `solo` y +0.5 para `en grupo`.
+
+```{r}
+#| label: ex2-coding
+
+# TU_CODIGO_AQUI
+```
+
+# Ejercicio 3. El modelo de Poisson
+
+Un conteo se modela con la distribución de Poisson, que tiene una media, λ. La *link function* es el logaritmo.
+
+Cada persona está en una sola tríada: está anidada en ella. ¿Cómo se escribe eso en los efectos aleatorios?
+
+Ajusta con `glmer()` y `family = poisson` un modelo de `usos` con `contexto_dev` como efecto fijo, las personas anidadas en las tríadas y un intercepto variable por objeto. Guárdalo en `usos_model` y mira su `summary()`.
+
+¿En qué escala están los coeficientes? ¿Qué dice el signo de la pendiente?
+
+```{r}
+#| label: ex3-poisson
+
+# TU_CODIGO_AQUI
+```
+
+# Ejercicio 4. Del logaritmo a los usos
+
+Con `exp()` y los coeficientes de la salida del ejercicio 3, calcula los usos que predice el modelo trabajando solo y en grupo. Calcula también `exp()` de la pendiente.
+
+¿Cuántos usos predice el modelo en cada contexto? ¿Qué dice `exp()` de la pendiente?
+
+```{r}
+#| label: ex4-counts
+
+# TU_CODIGO_AQUI
+```
+
+# Ejercicio 5. El modelo en una tabla
+
+Resume `usos_model` con `sjPlot::tab_model()` y `transform = NULL`.
+
+¿Qué hay en la tabla además de los efectos fijos?
+
+```{r}
+#| label: ex5-table
+#| html-table-processing: none
+
+# TU_CODIGO_AQUI
+```
+
+# Ejercicio 6. Visualizar el modelo
+
+Calcula lo que predice `usos_model` en cada contexto con `ggeffects::ggemmeans()` y `terms = "contexto_dev [all]"`. Se usa igual que `ggpredict()`. Dibújalo con `plot()`.
+
+¿En qué escala está el eje y? ¿Coincide con el ejercicio 4?
+
+```{r}
+#| label: ex6-figure
+#| fig-width: 5.5
+#| fig-height: 3.4
+
+# TU_CODIGO_AQUI
+```
+
+# Ejercicio 7. Comprobar el modelo
+
+Compara con `plot(performance::check_predictions())` los datos que hay con los que generaría `usos_model`.
+
+¿Genera el modelo conteos como los que hay?
+
+```{r}
+#| label: ex7-check
+#| fig-width: 6.5
+#| fig-height: 3.4
+
+# TU_CODIGO_AQUI
+```
+
+# Session information
+
+```{r}
+#| label: session-info
+#| code-fold: true
+
+sessionInfo()
+```

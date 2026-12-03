@@ -1,0 +1,1435 @@
+---
+title: "3.1 · Codificación de contrastes: introducción"
+subtitle: "Schad, Vasishth, Hohenstein y Kliegl (2020)"
+abstract: |
+  Qué significa cada coeficiente de un modelo según cómo se codifique un factor. Los ejemplos de Schad et al. (2020) con dos, tres y cuatro niveles: *treatment*, *sum*, *repeated*, *Helmert* y polinómica.
+author: "Filip Andras — CIMCYC, Universidad de Granada"
+date: today
+date-format: "D MMMM YYYY"
+lang: es
+format:
+  html:
+    theme: cosmo
+    toc: true
+    toc-location: left
+    toc-depth: 3
+    embed-resources: true
+    code-fold: false     # tutorial: el código se muestra siempre
+    code-tools: true
+    fig-format: retina   # 2x para pantallas HiDPI; cada figura se muestra a su tamaño de diseño
+    grid:
+      body-width: 780px     # ~85 caracteres de prosa; 80 de código sin partir
+      sidebar-width: 220px
+      margin-width: 400px   # figuras al margen (Tufte)
+    include-in-header:
+      - text: |
+          <style>
+          /* no horizontal scrollbar on wide console output (required) */
+          pre, pre code { white-space: pre-wrap; word-wrap: break-word; }
+          /* a note anchored to one row of the output: no gap below it, so the next note can sit on the next row */
+          .column-margin [data-output-line] p { margin-bottom: 0; }
+          /* rendered output (results/console): grey left edge. Code chunks left unstyled. */
+          div.cell-output, div.cell-output-stdout {
+            border-left: 4px solid #bdbdbd;
+            border-radius: 4px;
+            background-color: #fcfcfc;
+            padding-left: 0.6em;
+            margin-top: 0.3em;
+          }
+          /* figures: no box (Tufte-like margin figures) */
+          div.cell-output-display { border-left: none; background-color: transparent; padding-left: 0; }
+          /* contrast matrices on a soft salmon background */
+          .contrast-matrix div.cell-output-stdout { background-color: rgba(250, 128, 114, 0.2); }
+          /* margin notes: space between paragraphs (Quarto removes it by default) */
+          .column-margin.column-container p { margin-bottom: 0.7em; }
+          .column-margin.column-container p:last-child { margin-bottom: 0; }
+          /* comments inside code chunks: green */
+          code span.co { color: #2e7d32 !important; }
+          </style>
+execute:
+  echo: true
+  warning: false
+  message: false
+---
+
+```{r}
+#| label: setup
+#| include: false
+
+# The packages are loaded here because the opening figures need them. The
+# reader sees the same code further down, in the chunk `packages`
+library(tidyverse)
+library(lme4)
+library(emmeans)
+
+options(scipen = 999, width = 120)
+```
+
+```{r}
+#| label: figure-helpers
+#| include: false
+
+red <- "#C0392B"
+
+# Two levels: the data at their coded x values, the line through the two
+# means, the intercept where x = 0 (white square) and the slope (red step)
+draw_two_levels <- function(data, codes, model) {
+  b <- coef(model)
+  d <- data |> mutate(x = codes[as.integer(F)])
+  breaks <- sort(unique(c(codes, 0)))
+  labels <- vapply(breaks, function(v) {
+    code <- if (v == round(v)) as.character(v) else sprintf("%+.1f", v)
+    if (v %in% codes) paste0(code, "\n", levels(data$F)[match(v, codes)]) else code
+  }, character(1))
+  ggplot(data = d, mapping = aes(x = x, y = DV)) +
+    geom_vline(xintercept = 0, linetype = "dashed", colour = "grey60") +
+    geom_abline(intercept = b[1], slope = b[2], linewidth = 0.8) +
+    geom_point(size = 2.6, colour = "grey45") +
+    annotate("segment", x = c(codes[1], codes[2]), xend = c(codes[2], codes[2]),
+             y = c(b[1] + b[2] * codes[1], b[1] + b[2] * codes[1]),
+             yend = c(b[1] + b[2] * codes[1], b[1] + b[2] * codes[2]),
+             colour = red, linewidth = 0.5, linetype = "dashed") +
+    annotate("text", x = codes[2] + 0.05, y = b[1] + b[2] * mean(codes),
+             hjust = 0, colour = red, fontface = "italic", size = 3.6,
+             lineheight = 0.9,
+             label = paste0("pendiente =\n", sprintf("%+.2f", b[2]))) +
+    annotate("point", x = 0, y = b[1], shape = 22, size = 4, fill = "white") +
+    annotate("text", x = 0.05, y = b[1] + 0.13, hjust = 0, colour = red,
+             fontface = "italic", size = 3.6,
+             label = paste0("intercepto = ", sprintf("%.2f", b[1]))) +
+    scale_x_continuous(breaks = breaks, labels = labels,
+                       limits = c(min(codes) - 0.3, max(codes) + 0.55)) +
+    scale_y_continuous(limits = c(0, 1.25)) +
+    labs(x = NULL, y = "Tiempo de respuesta (s)") +
+    theme_classic(base_size = 11)
+}
+
+# More than two levels: the group means, the intercept (dashed line) and one
+# red arrow per coefficient, from the value it starts at to the mean it reaches
+draw_comparisons <- function(data, intercept, at, from, to, y_label) {
+  means <- data |> summarise(media = mean(DV), .by = F)
+  arrows <- tibble(x = at + 0.2, from = from, to = to,
+                   label = sprintf("%+.4g", round(to - from, 1)))
+  ggplot(data = data, mapping = aes(x = as.integer(F), y = DV)) +
+    geom_hline(yintercept = intercept, linetype = "dashed", colour = "grey60") +
+    geom_point(colour = "grey78", size = 1.8) +
+    geom_point(data = means, mapping = aes(y = media), size = 3.2) +
+    geom_segment(data = filter(arrows, abs(to - from) > 0.01),
+                 mapping = aes(x = x, xend = x, y = from, yend = to),
+                 colour = red, linewidth = 0.6,
+                 arrow = arrow(length = unit(0.08, "inches"))) +
+    geom_text(data = arrows,
+              mapping = aes(x = x + 0.07, y = (from + to) / 2, label = label),
+              hjust = 0, colour = red, fontface = "italic", size = 3.6) +
+    scale_x_continuous(breaks = seq_len(nlevels(data$F)), labels = levels(data$F),
+                       limits = c(0.6, nlevels(data$F) + 0.8)) +
+    scale_y_continuous(sec.axis = dup_axis(
+      breaks = intercept, name = NULL,
+      labels = paste0("intercepto\n= ", sprintf("%.4g", intercept))
+    )) +
+    labs(x = NULL, y = y_label) +
+    theme_classic(base_size = 11) +
+    theme(axis.text.y.right  = element_text(colour = red, face = "italic",
+                                            size = 10, lineheight = 0.9),
+          axis.ticks.y.right = element_blank(),
+          axis.line.y.right  = element_blank())
+}
+
+# Two factors: the four cell means (one line per level of B), the intercept
+# (dashed line) and one red arrow per coefficient. `start` marks, with an open
+# red circle, the value an arrow starts from when it is not a cell mean
+draw_two_by_two <- function(data, intercept, arrows, start) {
+  cells <- data |>
+    summarise(media = mean(DV), .by = c(A, B)) |>
+    mutate(x = as.integer(A))
+  ggplot() +
+    geom_hline(yintercept = intercept, linetype = "dashed", colour = "grey60") +
+    geom_line(data = cells, mapping = aes(x = x, y = media, group = B),
+              linewidth = 0.7) +
+    geom_point(data = cells, mapping = aes(x = x, y = media, shape = B),
+               size = 3.2, fill = "white") +
+    geom_point(data = start, mapping = aes(x = x, y = y), shape = 1, size = 3,
+               colour = red) +
+    geom_segment(data = filter(arrows, abs(to - from) > 0.01),
+                 mapping = aes(x = x, xend = x, y = from, yend = to),
+                 colour = red, linewidth = 0.6,
+                 arrow = arrow(length = unit(0.08, "inches"))) +
+    geom_text(data = arrows,
+              mapping = aes(x = x + nudge, y = y_label, label = label,
+                            hjust = hjust),
+              colour = red, fontface = "italic", size = 3.4) +
+    scale_shape_manual(values = c(16, 21), name = NULL) +
+    scale_x_continuous(breaks = 1:2, labels = levels(data$A),
+                       limits = c(0.25, 3)) +
+    scale_y_continuous(limits = c(0, 45), sec.axis = dup_axis(
+      breaks = intercept, name = NULL,
+      labels = paste0("intercepto\n= ", sprintf("%.4g", intercept))
+    )) +
+    labs(x = NULL, y = "Variable dependiente") +
+    theme_classic(base_size = 11) +
+    theme(legend.position    = "top",
+          axis.text.y.right  = element_text(colour = red, face = "italic",
+                                            size = 10, lineheight = 0.9),
+          axis.ticks.y.right = element_blank(),
+          axis.line.y.right  = element_blank())
+}
+
+# Data for an opening case: groups with exactly these means (scale() centres
+# each group)
+make_case <- function(levels, means, sd, n) {
+  tibble(grupo = factor(rep(levels, each = n), levels = levels),
+         media = rep(means, each = n)) |>
+    mutate(y = media + sd * as.numeric(scale(rnorm(n()))), .by = grupo)
+}
+
+# The figure of an opening case: every person in grey, the mean of each group
+# in black. `reference` draws a dashed line at that value (the mean of the
+# group means), labelled on the right axis
+draw_case <- function(data, x_label, y_label, connect = FALSE,
+                      reference = NULL) {
+  p <- ggplot(data = data, mapping = aes(x = grupo, y = y))
+  if (!is.null(reference)) {
+    p <- p + geom_hline(yintercept = reference, linetype = "dashed",
+                        colour = "grey60")
+  }
+  p <- p +
+    geom_point(colour = "grey75", size = 1.6,
+               position = position_jitter(width = 0.06, height = 0)) +
+    stat_summary(fun = mean, geom = "point", size = 3.6)
+  if (connect) {
+    p <- p + stat_summary(mapping = aes(group = 1), fun = mean, geom = "line",
+                          linewidth = 0.8)
+  }
+  p <- p + labs(x = x_label, y = y_label) + theme_classic(base_size = 13)
+  if (!is.null(reference)) {
+    p <- p +
+      scale_y_continuous(sec.axis = dup_axis(
+        breaks = reference, name = NULL,
+        labels = paste0("media de\nlas medias\n= ", sprintf("%.4g", reference))
+      )) +
+      theme(axis.text.y.right  = element_text(colour = red, face = "italic",
+                                              size = 10, lineheight = 0.9),
+            axis.ticks.y.right = element_blank(),
+            axis.line.y.right  = element_blank())
+  }
+  p
+}
+```
+
+Este documento sigue el tutorial de Schad, Vasishth, Hohenstein y Kliegl (2020), *How to capitalize on a priori contrasts in linear (mixed) models*, con sus mismos datos simulados.
+
+::: {.column-page-right}
+![](images/schad2020_abstract.png){fig-alt="Primera página del artículo de Schad et al. (2020): título, autores y resumen"}
+:::
+
+# Por qué contrastes
+
+::: {layout="[38,62]" layout-valign="bottom"}
+![](images/fisher.gif){fig-alt="Ronald A. Fisher con una calculadora de mesa"}
+
+![](images/calculator_ibm_ascc.jpg){fig-alt="La calculadora IBM Automatic Sequence Controlled Calculator"}
+:::
+
+ANOVA → *pairwise post-hoc comparisons* (+ corrección por múltiples comparaciones)
+
+Alternativa: *planned pairwise comparisons* \~ contrastes
+
+```{r}
+#| label: intro-treatment
+#| echo: false
+#| fig-width: 6
+#| fig-height: 3.4
+
+set.seed(1)
+
+# Treatment: each treatment against the waiting list
+case_treatment <- make_case(levels = c("lista de espera", "terapia",
+                                       "medicamento", "combinado"),
+                            means = c(28, 19, 20, 15), sd = 6, n = 15)
+
+draw_case(data = case_treatment, x_label = "Grupo", y_label = "BDI-II")
+```
+
+```{r}
+#| label: intro-sum
+#| echo: false
+#| fig-width: 6
+#| fig-height: 3.4
+
+# Sum: each centre against the mean of the four centre means, the reference
+# drawn in the figure
+case_sum <- make_case(levels = c("centro A", "centro B", "centro C",
+                                 "centro D"),
+                      means = c(21, 20, 27, 21), sd = 6, n = 15)
+
+case_sum_means <- tapply(case_sum$y, case_sum$grupo, mean)
+
+draw_case(data = case_sum, x_label = "Centro", y_label = "BDI-II al alta",
+          reference = mean(case_sum_means))
+```
+
+```{r}
+#| label: intro-repeated
+#| echo: false
+#| fig-width: 6
+#| fig-height: 3.4
+
+# Repeated: each moment against the previous one
+case_repeated <- make_case(levels = c("pre", "post", "3 meses", "6 meses"),
+                           means = c(30, 18, 20, 21), sd = 6, n = 15)
+
+draw_case(data = case_repeated, x_label = "Momento", y_label = "BDI-II",
+          connect = TRUE)
+```
+
+```{r}
+#| label: intro-helmert
+#| echo: false
+#| fig-width: 5.5
+#| fig-height: 3.4
+
+# Helmert: the two doses against each other, then the placebo against the
+# mean of the two doses. The placebo is the last level
+case_helmert <- make_case(levels = c("dosis alta", "dosis baja", "placebo"),
+                          means = c(41, 44, 60), sd = 9, n = 15)
+
+draw_case(data = case_helmert, x_label = "Grupo", y_label = "Dolor (0-100)")
+```
+
+```{r}
+#| label: intro-poly
+#| echo: false
+#| fig-width: 6
+#| fig-height: 3.4
+
+# Polynomial: the shape of the trend over four equally spaced doses
+case_poly <- make_case(levels = c("0 mg", "10 mg", "20 mg", "30 mg"),
+                       means = c(60, 45, 40, 46), sd = 9, n = 15)
+
+draw_case(data = case_poly, x_label = "Dosis", y_label = "Dolor (0-100)",
+          connect = TRUE)
+```
+
+```{r}
+#| label: packages
+
+# install.packages(c("tidyverse", "lme4", "MASS", "afex", "emmeans"))
+library(tidyverse)
+library(lme4)     # lmer(), el modelo lineal mixto
+library(emmeans)  # medias del modelo y comparaciones por pares
+
+options(scipen = 999, width = 120)
+```
+
+# Resumen y nombres alternativos
+
+| Codificación | También se llama | En R | El intercepto es | Cada coeficiente compara |
+|---|---|---|---|---|
+| *Treatment* | *Dummy contrasts* | `contr.treatment()` | La media del nivel de referencia | Un nivel con el de referencia |
+| *Sum* | *Deviation contrasts* | `contr.sum()` | La media de las medias | Un nivel con la media de las medias |
+| *Repeated* | *Successive difference*, *sliding difference* o *simple difference contrasts* | `MASS::contr.sdif()` | La media de las medias | Un nivel con el anterior |
+| *Helmert* | *Difference contrasts* | `contr.helmert()` | La media de las medias | Un nivel con la media de los anteriores |
+| Polinómica | *Orthogonal polynomial contrasts* | `contr.poly()` | La media de las medias | La tendencia lineal, la cuadrática y la cúbica |
+
+::: {.callout-warning}
+R usa *treatment* por defecto. Si no se le dice otra cosa, cada coeficiente compara un nivel con el primero por orden alfabético.
+:::
+
+::: {.column-margin}
+Los otros nombres son los del apéndice B de Schad et al. (2020).
+
+*Sum* con los valores a la mitad, `contr.sum()/2`, se llama *scaled sum contrasts* o *effect coding*. Con dos niveles es el -0,5 y +0,5 que en los días 1 y 2 llamamos *deviation coding*.
+:::
+
+> "[...] an understanding of contrast specification is therefore a necessary pre-condition for the proper use of LMMs" (Schad et al., 2020, p. 2).
+
+# Dos niveles: repaso
+
+Dos grupos de cinco personas. La variable dependiente es un tiempo de respuesta en segundos. Las medias son 0,8 en `F1` y 0,4 en `F2`.
+
+```{r}
+#| label: simdat
+
+set.seed(1)
+
+# Dos grupos de cinco personas. scale() deja cada grupo con media 0 y
+# desviación típica 1 exactas: así las medias son justo 0.8 y 0.4, como en el
+# artículo.
+simdat <- tibble(F = factor(rep(c("F1", "F2"), each = 5)),
+                 media = rep(c(0.8, 0.4), each = 5)) |>
+  mutate(DV = media + 0.20 * as.numeric(scale(rnorm(n()))), .by = F)
+
+# Las dos medias
+simdat |>
+  summarise(media = mean(DV), .by = F)
+```
+
+## *Treatment*: la codificación por defecto
+
+```{r}
+#| label: two-treatment
+
+two_treatment <- lm(DV ~ 1 + F, data = simdat)
+
+round(coef(summary(two_treatment)), digits = 3)
+```
+
+::::: {.column-margin}
+::: {data-output-line="(Intercept)"}
+**Intercepto**, 0,8: la media de `F1`, el nivel de referencia.
+:::
+
+::: {data-output-line="FF2"}
+**`FF2`**, -0,4: la media de `F2` menos la de `F1`.
+:::
+
+En la figura, cada grupo está en su código. La recta pasa por las dos medias. El intercepto es lo que vale la recta en el 0 y la pendiente, lo que cambia al pasar de un código al otro.
+
+:::::
+
+```{r}
+#| label: two-treatment-figure
+#| echo: false
+#| fig-width: 4.2
+#| fig-height: 3.4
+
+draw_two_levels(data = simdat, codes = c(0, 1), model = two_treatment)
+```
+
+```{r}
+#| label: two-treatment-matrix
+#| classes: contrast-matrix
+
+# La matriz de contrastes que usa R si no se le dice nada
+contrasts(simdat$F)
+```
+
+$$
+y = \beta_0 + \beta_1 x
+$$
+
+## *Sum*: -0.5 y +0.5
+
+Es la codificación que hemos usado en los días 1 y 2, *deviation coding*.
+
+```{r}
+#| label: two-sum-attributes-before
+
+# Antes: el factor solo tiene dos atributos, los niveles y la clase
+attributes(simdat$F)
+```
+
+```{r}
+#| label: two-sum-matrix
+#| classes: contrast-matrix
+
+# A mano: -0.5 para F1 y +0.5 para F2
+contrasts(simdat$F) <- c(-0.5, +0.5)
+
+# contrast matrix
+contrasts(simdat$F)
+```
+
+```{r}
+#| label: two-sum-attributes-after
+
+# Después: el factor lleva un atributo más, contrasts, con la matriz
+attributes(simdat$F)
+```
+
+```{r}
+#| label: two-sum
+
+two_sum <- lm(DV ~ 1 + F, data = simdat)
+
+round(coef(summary(two_sum)), digits = 3)
+```
+
+::::: {.column-margin}
+::: {data-output-line="(Intercept)"}
+**Intercepto**, 0,6: la media de las dos medias, la *grand mean*.
+:::
+
+::: {data-output-line="F1"}
+**`F1`**, -0,4: la misma diferencia, `F2` menos `F1`. El coeficiente se llama `F1` porque es el primer contraste del factor, no por el nivel.
+:::
+
+Con -1 y +1 el coeficiente sería la mitad de la diferencia.
+
+:::::
+
+```{r}
+#| label: two-sum-figure
+#| echo: false
+#| fig-width: 4.2
+#| fig-height: 3.4
+
+draw_two_levels(data = simdat, codes = c(-0.5, 0.5), model = two_sum)
+```
+
+# Tres niveles: *treatment* y *sum*
+
+Tres grupos de cuatro personas, uno por cada frecuencia de la palabra: baja, media y alta. La variable dependiente es el tiempo de respuesta en una decisión léxica, en ms. Las medias son 500, 450 y 400.
+
+```{r}
+#| label: simdat2
+
+# levels = c(...) pone los niveles en este orden y no en el alfabético
+simdat2 <- tibble(F = factor(rep(c("low", "medium", "high"), each = 4),
+                             levels = c("low", "medium", "high")),
+                  media = rep(c(500, 450, 400), each = 4)) |>
+  mutate(DV = media + 20 * as.numeric(scale(rnorm(n()))), .by = F)
+
+simdat2 |>
+  summarise(media = mean(DV), .by = F)
+```
+
+::: {.column-margin}
+En el artículo los tiempos están redondeados a ms enteros. Por eso sus valores de *t* difieren un poco de estos.
+:::
+
+## *Treatment*
+
+```{r}
+#| label: three-treatment-matrix
+#| classes: contrast-matrix
+
+# contrast matrix
+contrasts(simdat2$F)
+```
+
+::::: {.column-margin}
+::: {data-output-line="medium high"}
+Las filas son los niveles del factor.
+:::
+
+::: {data-output-line="low"}
+La primera fila, `low`, es el nivel de referencia, la *baseline condition*.
+:::
+
+Cada columna representa un contraste. La matriz no dice de forma directa qué compara cada uno. Dice qué código lleva cada nivel.
+
+:::::
+
+```{r}
+#| label: three-treatment
+
+three_treatment <- lm(DV ~ 1 + F, data = simdat2)
+
+round(coef(summary(three_treatment)), digits = 3)
+```
+
+::::: {.column-margin}
+::: {data-output-line="(Intercept)"}
+**Intercepto**, 500: la media de `low`, el nivel de referencia.
+:::
+
+::: {data-output-line="Fmedium"}
+**`Fmedium`**, -50: `medium` menos `low`.
+:::
+
+::: {data-output-line="Fhigh"}
+**`Fhigh`**, -100: `high` menos `low`.
+:::
+
+No hay ningún coeficiente que compare `medium` con `high`.
+
+En la figura, la línea discontinua es el intercepto y cada flecha roja, un coeficiente: de dónde sale y a qué media llega.
+
+:::::
+
+```{r}
+#| label: three-treatment-figure
+#| echo: false
+#| fig-width: 4.2
+#| fig-height: 3.4
+
+means2 <- tapply(simdat2$DV, simdat2$F, mean)
+
+draw_comparisons(data = simdat2, intercept = means2[[1]], at = c(2, 3),
+                 from = rep(means2[[1]], times = 2), to = means2[2:3],
+                 y_label = "Tiempo de respuesta (ms)")
+```
+
+Para cambiar el nivel de referencia se cambia el orden de los niveles:
+
+```{r}
+#| label: three-relevel
+
+# relevel() pone un nivel el primero. Ahora la referencia es high
+simdat2_high <- simdat2 |>
+  mutate(F = relevel(F, ref = "high"))
+
+three_relevel <- lm(DV ~ 1 + F, data = simdat2_high)
+
+round(coef(summary(three_relevel)), digits = 3)
+```
+
+## *Sum*
+
+```{r}
+#| label: three-sum-matrix
+#| classes: contrast-matrix
+
+contrasts(simdat2$F) <- contr.sum(3)
+
+# contrast matrix
+contrasts(simdat2$F)
+```
+
+::::: {.column-margin}
+::: {data-output-line="[,1]"}
+Las filas son los niveles del factor.
+:::
+
+Cada columna representa un contraste. La matriz no dice de forma directa qué compara cada uno. Dice qué código lleva cada nivel.
+
+:::::
+
+```{r}
+#| label: three-sum
+
+three_sum <- lm(DV ~ 1 + F, data = simdat2)
+
+round(coef(summary(three_sum)), digits = 3)
+```
+
+::::: {.column-margin}
+::: {data-output-line="(Intercept)"}
+**Intercepto**, 450: la media de las tres medias.
+:::
+
+::: {data-output-line="F1"}
+**`F1`**, 50: `low` menos la media de las medias.
+:::
+
+::: {data-output-line="F2"}
+**`F2`**, 0: `medium` menos la media de las medias.
+:::
+
+El último nivel, `high`, no se compara con nada. Es la fila de -1 de la matriz.
+
+:::::
+
+```{r}
+#| label: three-sum-figure
+#| echo: false
+#| fig-width: 4.2
+#| fig-height: 3.4
+
+draw_comparisons(data = simdat2, intercept = mean(means2), at = c(1, 2),
+                 from = rep(mean(means2), times = 2), to = means2[1:2],
+                 y_label = "Tiempo de respuesta (ms)")
+```
+
+# Cuatro niveles: *repeated*, *Helmert* y polinómica
+
+Cuatro grupos de cinco personas, de `F1` a `F4`. Las medias son 10, 20, 10 y 40.
+
+```{r}
+#| label: simdat3
+
+simdat3 <- tibble(F = factor(rep(c("F1", "F2", "F3", "F4"), each = 5)),
+                  media = rep(c(10, 20, 10, 40), each = 5)) |>
+  mutate(DV = media + 10 * as.numeric(scale(rnorm(n()))), .by = F)
+
+simdat3 |>
+  summarise(media = mean(DV), .by = F)
+```
+
+```{r}
+#| label: simdat3-figure
+#| echo: false
+#| fig-width: 5
+#| fig-height: 3.2
+
+ggplot(data = simdat3, mapping = aes(x = F, y = DV)) +
+  geom_point(colour = "grey70", size = 2) +
+  stat_summary(fun = mean, geom = "point", size = 4) +
+  stat_summary(mapping = aes(group = 1), fun = mean, geom = "line") +
+  labs(x = "Factor F", y = "Variable dependiente") +
+  theme_classic(base_size = 14)
+```
+
+::: {.column-margin}
+En negro, la media de cada grupo. En gris, las cinco personas.
+:::
+
+## *Repeated*: cada nivel con el anterior
+
+Sirve cuando los niveles tienen un orden: dosis, sesiones, cursos.
+
+```{r}
+#| label: four-sdif-matrix
+#| classes: contrast-matrix
+
+# contr.sdif() está en el paquete MASS: successive differences
+contrasts(simdat3$F) <- MASS::contr.sdif(4)
+
+# contrast matrix
+contrasts(simdat3$F)
+```
+
+```{r}
+#| label: four-sdif
+
+four_sdif <- lm(DV ~ 1 + F, data = simdat3)
+
+round(coef(summary(four_sdif)), digits = 3)
+```
+
+::::: {.column-margin}
+::: {data-output-line="(Intercept)"}
+**Intercepto**, 20: la media de las cuatro medias.
+:::
+
+::: {data-output-line="F2-1"}
+**`F2-1`**, 10: `F2` menos `F1`.
+:::
+
+::: {data-output-line="F3-2"}
+**`F3-2`**, -10: `F3` menos `F2`.
+:::
+
+::: {data-output-line="F4-3"}
+**`F4-3`**, 30: `F4` menos `F3`.
+:::
+
+El nombre de cada coeficiente dice qué resta hace.
+
+:::::
+
+```{r}
+#| label: four-sdif-figure
+#| echo: false
+#| fig-width: 4.2
+#| fig-height: 3.4
+
+means3 <- tapply(simdat3$DV, simdat3$F, mean)
+
+draw_comparisons(data = simdat3, intercept = mean(means3), at = 2:4,
+                 from = means3[1:3], to = means3[2:4],
+                 y_label = "Variable dependiente")
+```
+
+## *Helmert*: cada nivel con la media de los anteriores
+
+```{r}
+#| label: four-helmert-matrix
+#| classes: contrast-matrix
+
+contrasts(simdat3$F) <- contr.helmert(4)
+
+# contrast matrix
+contrasts(simdat3$F)
+```
+
+```{r}
+#| label: four-helmert
+
+four_helmert <- lm(DV ~ 1 + F, data = simdat3)
+
+round(coef(summary(four_helmert)), digits = 3)
+```
+
+::::: {.column-margin}
+::: {data-output-line="F1"}
+**`F1`**, 5: `F2` menos `F1`, dividido entre 2.
+:::
+
+::: {data-output-line="F2"}
+**`F2`**, -1,67: `F3` menos la media de `F1` y `F2`, dividido entre 3.
+:::
+
+::: {data-output-line="F3"}
+**`F3`**, 6,67: `F4` menos la media de los tres anteriores, dividido entre 4.
+:::
+
+En la figura, cada línea roja es la media de los niveles anteriores y su flecha, lo que le falta para llegar al nivel siguiente.
+
+Con la matriz de R cada coeficiente es esa diferencia dividida entre el número de niveles que entran en la comparación. El test es el mismo.
+
+:::::
+
+```{r}
+#| label: four-helmert-figure
+#| echo: false
+#| fig-width: 4.2
+#| fig-height: 3.6
+
+# One plot for the three coefficients. For each one: a red line at the mean of
+# the previous levels (solid over the levels it averages, dashed up to the
+# arrow), an arrow from that mean to the mean of the level compared, and a
+# label with the difference and the coefficient (the difference divided by
+# the number of levels involved)
+helmert_steps <- tibble(k         = 2:4,
+                        reference = c(means3[[1]], mean(means3[1:2]),
+                                      mean(means3[1:3])),
+                        target    = unname(means3[2:4]),
+                        # where each label goes, clear of lines and points
+                        label_y   = c(target[1] + 1.5, target[2] - 1.5,
+                                      (reference[3] + target[3]) / 2),
+                        label_v   = c(0, 1, 0.5)) |>
+  mutate(label = paste0(sprintf("%+.3g", target - reference), "\nentre ", k,
+                        ": ", sprintf("%.3g", (target - reference) / k)))
+
+ggplot() +
+  geom_hline(yintercept = mean(means3), linetype = "dashed", colour = "grey60") +
+  geom_segment(data = helmert_steps,
+               mapping = aes(x = 0.8, xend = k + 0.2,
+                             y = reference, yend = reference),
+               colour = red, linewidth = 0.4, linetype = "dashed") +
+  geom_segment(data = helmert_steps,
+               mapping = aes(x = 0.8, xend = k - 0.8,
+                             y = reference, yend = reference),
+               colour = red, linewidth = 1.2) +
+  geom_point(data = tibble(level = 1:4, media = unname(means3)),
+             mapping = aes(x = level, y = media), size = 3.2) +
+  geom_segment(data = helmert_steps,
+               mapping = aes(x = k + 0.2, xend = k + 0.2,
+                             y = reference, yend = target),
+               colour = red, linewidth = 0.6,
+               arrow = arrow(length = unit(0.08, "inches"))) +
+  geom_text(data = helmert_steps,
+            mapping = aes(x = k + 0.3, y = label_y, label = label,
+                          vjust = label_v),
+            hjust = 0, colour = red, fontface = "italic", size = 3.4,
+            lineheight = 0.9) +
+  scale_x_continuous(breaks = 1:4, labels = names(means3),
+                     limits = c(0.6, 5.6)) +
+  scale_y_continuous(limits = c(0, 45), sec.axis = dup_axis(
+    breaks = mean(means3), name = NULL,
+    labels = paste0("intercepto\n= ", sprintf("%.4g", mean(means3)))
+  )) +
+  labs(x = NULL, y = "Variable dependiente") +
+  theme_classic(base_size = 11) +
+  theme(axis.text.y.right  = element_text(colour = red, face = "italic",
+                                          size = 10, lineheight = 0.9),
+        axis.ticks.y.right = element_blank(),
+        axis.line.y.right  = element_blank())
+```
+
+## Polinómica: la forma de la tendencia
+
+Sirve cuando los niveles tienen un orden y están a la misma distancia unos de otros.
+
+```{r}
+#| label: four-poly-matrix
+#| classes: contrast-matrix
+
+contrasts(simdat3$F) <- contr.poly(4)
+
+# contrast matrix
+contrasts(simdat3$F)
+```
+
+```{r}
+#| label: four-poly
+
+four_poly <- lm(DV ~ 1 + F, data = simdat3)
+
+round(coef(summary(four_poly)), digits = 3)
+```
+
+::::: {.column-margin}
+::: {data-output-line="F.L"}
+**`F.L`**: la tendencia lineal. Las medias suben de `F1` a `F4`.
+:::
+
+::: {data-output-line="F.Q"}
+**`F.Q`**: la tendencia cuadrática. La subida se curva.
+:::
+
+::: {data-output-line="F.C"}
+**`F.C`**: la tendencia cúbica. Sube, baja y vuelve a subir.
+:::
+
+Los números no están en las unidades de la variable dependiente. Se mira el signo y el test.
+
+En la figura, en negro, las cuatro medias. En rojo, lo que predice el modelo al añadir cada tendencia. Con la lineal sola es una recta. Con la cuadrática, la recta se curva. Con la cúbica, la curva pasa por las cuatro medias.
+
+:::::
+
+```{r}
+#| label: four-poly-figure
+#| echo: false
+#| fig-width: 7
+#| fig-height: 3
+
+# What the model predicts as the trends are added one by one: the intercept
+# and the linear trend, then the quadratic trend, then the cubic one. In red,
+# the prediction: the curve, and an open circle at each level. In black, the
+# four group means. The dashed line is the intercept
+poly_terms <- poly(1:4, degree = 3)  # the same columns as contr.poly(4)
+poly_coef  <- coef(four_poly)
+poly_steps <- c("intercepto + F.L", "+ F.Q", "+ F.C")
+
+# The prediction at the positions x (1 = F1 ... 4 = F4) with the first k trends
+predict_poly <- function(x, k) {
+  trends <- predict(poly_terms, x)[, 1:k, drop = FALSE]
+  as.numeric(poly_coef[[1]] + trends %*% poly_coef[2:(k + 1)])
+}
+
+poly_curves <- expand_grid(k = 1:3,
+                           x = seq(from = 1, to = 4, length.out = 100)) |>
+  mutate(y = predict_poly(x, k[1]), .by = k) |>
+  mutate(step = factor(poly_steps[k], levels = poly_steps))
+
+poly_points <- expand_grid(k = 1:3, x = 1:4) |>
+  mutate(y = predict_poly(x, k[1]), .by = k) |>
+  mutate(step = factor(poly_steps[k], levels = poly_steps))
+
+ggplot(mapping = aes(x = x, y = y)) +
+  geom_hline(yintercept = poly_coef[[1]], linetype = "dashed",
+             colour = "grey60") +
+  geom_line(data = poly_curves, colour = red, linewidth = 0.8) +
+  geom_point(data = tibble(x = 1:4, y = unname(means3)), size = 3) +
+  geom_point(data = poly_points, colour = red, shape = 1, size = 3,
+             stroke = 0.9) +
+  facet_wrap(facets = vars(step)) +
+  scale_x_continuous(breaks = 1:4, labels = names(means3),
+                     limits = c(0.7, 4.3)) +
+  labs(x = NULL, y = "Variable dependiente") +
+  theme_classic(base_size = 11) +
+  theme(strip.background = element_blank(),
+        strip.text       = element_text(colour = red, face = "italic",
+                                        size = 10.5, hjust = 0))
+```
+
+## Es el mismo modelo
+
+```{r}
+#| label: same-model
+
+# Las medias que predice cada modelo, una por grupo
+unique(round(fitted(four_sdif), 2))
+unique(round(fitted(four_helmert), 2))
+unique(round(fitted(four_poly), 2))
+```
+
+::: {.column-margin}
+Los tres modelos predicen las mismas cuatro medias. Solo cambia cómo se reparten en un intercepto y tres coeficientes.
+:::
+
+# Si interesan todas las comparaciones o el análisis es exploratorio
+
+Un ensayo con tres grupos: lista de espera, terapia y farmacoterapia. Cada paciente se evalúa con el BDI-II antes y después del tratamiento. Es un diseño 3 × 2. Los datos son simulados.
+
+```{r}
+#| label: ensayo-data
+#| include: false
+
+set.seed(7)
+
+# Sesenta pacientes, veinte en cada grupo. Cada paciente tiene su propio nivel
+# de depresión: se aparta de la media con una desviación típica de 5 puntos
+niveles_grupo <- c("espera", "terapia", "farmacoterapia")
+
+pacientes <- tibble(paciente            = paste0("pac",
+                                                 str_pad(string = 1:60,
+                                                         width  = 2,
+                                                         pad    = "0")),
+                    grupo               = rep(niveles_grupo, each = 20),
+                    desviacion_paciente = rnorm(n = 60, mean = 0, sd = 5))
+
+# Cada paciente se evalúa antes (pre) y después (post). En el pre, la media
+# del BDI-II es 30 en los tres grupos. En el post es 28 en la lista de espera,
+# 18 con terapia y 20 con farmacoterapia. Cada medida lleva un ruido con
+# desviación típica de 4 puntos
+data_ensayo <- expand_grid(paciente = pacientes$paciente,
+                           momento  = c("pre", "post")) |>
+  left_join(pacientes, by = join_by(paciente)) |>
+  mutate(media_celda = case_when(momento == "pre"          ~ 30,
+                                 grupo == "espera"         ~ 28,
+                                 grupo == "terapia"        ~ 18,
+                                 grupo == "farmacoterapia" ~ 20),
+         bdi     = round(media_celda + desviacion_paciente +
+                           rnorm(n = n(), mean = 0, sd = 4)),
+         grupo   = factor(grupo, levels = niveles_grupo),
+         momento = factor(momento, levels = c("pre", "post"))) |>
+  select(paciente, grupo, momento, bdi)
+
+glimpse(data_ensayo)
+
+# El BDI-II medio de cada grupo en cada momento
+data_ensayo |>
+  summarise(media = mean(bdi), .by = c(grupo, momento))
+```
+
+```{r}
+#| label: ensayo-figure
+#| echo: false
+#| fig-width: 7
+#| fig-height: 3.2
+
+ggplot(data = data_ensayo, mapping = aes(x = momento, y = bdi)) +
+  stat_summary(fun = mean, geom = "point", size = 3.6) +
+  stat_summary(mapping = aes(group = 1), fun = mean, geom = "line", linewidth = 0.8) +
+  facet_wrap(facets = vars(grupo)) +
+  scale_y_continuous(breaks = seq(from = 15, to = 35, by = 5)) +
+  coord_cartesian(ylim = c(15, 35)) +
+  labs(x = "Momento", y = "BDI-II") +
+  theme_classic(base_size = 13)
+```
+
+::: {.column-margin}
+La media de cada grupo en cada momento.
+:::
+
+## El test global de cada efecto
+
+```{r}
+#| label: ensayo-afex
+
+# afex::mixed() ajusta el modelo y hace el test de razón de verosimilitudes
+# (LRT) de cada efecto fijo: el grupo, el momento y su interacción. Pone él
+# mismo los contrastes en sum y ajusta con máxima verosimilitud, y avisa de
+# las dos cosas
+bdi_afex <- afex::mixed(bdi ~ 1 + grupo * momento +
+                          (1 | paciente),
+                        data = data_ensayo, method = "LRT")
+
+bdi_afex
+```
+
+::: {.column-margin}
+Una línea por efecto: el grupo, el momento y la interacción. La interacción dice que el cambio del pre al post no es igual en los tres grupos. No dice entre qué grupos está la diferencia.
+:::
+
+## Las comparaciones por pares
+
+```{r}
+#| label: ensayo-emmeans
+
+# emmeans() calcula la media de cada grupo en cada momento según el modelo.
+# pairwise ~ grupo * momento compara las seis medias entre sí, con la
+# corrección de Tukey
+emmeans(bdi_afex, pairwise ~ grupo * momento)
+```
+
+::: {.column-margin}
+Quince comparaciones entre las seis medias. Los *p*-valores llevan la corrección de Tukey, que tiene en cuenta que las seis medias se comparan todas entre sí.
+
+Con `pairwise ~ grupo | momento` se comparan los grupos solo dentro de cada momento.
+:::
+
+# Referencias
+
+Schad, D. J., Vasishth, S., Hohenstein, S., & Kliegl, R. (2020). How to capitalize on a priori contrasts in linear (mixed) models: A tutorial. *Journal of Memory and Language, 110*, 104038. <https://doi.org/10.1016/j.jml.2019.104038>
+
+# Session information
+
+```{r}
+#| label: session-info
+#| code-fold: true
+
+sessionInfo()
+```
+
+```{=html}
+<script>
+// Notas al margen a la altura de la salida que explican.
+// - Por defecto, una nota que va después de un bloque con salida de texto
+//   se coloca a la altura de la primera línea de esa salida (no del código).
+// - Una nota con el atributo data-output-line="texto" se coloca a la altura
+//   de la línea de la salida que contiene ese texto.
+// - Una nota con el atributo data-code-line="texto" se coloca a la altura de
+//   la línea del código que contiene ese texto.
+// - Una nota con el atributo data-figure-top="0.62" se coloca a esa altura
+//   de la figura anterior (0 = arriba del todo, 1 = abajo del todo).
+// - Una nota con el atributo data-math-row="2" se coloca a la altura de la
+//   fila 2 de la ecuación anterior.
+// Si no hay salida o no encuentra la línea, la nota se queda donde la pone
+// Quarto.
+// La nota se baja con padding-top y no con margin-top: Quarto recoloca las
+// notas al margen por su cuenta y borra el margin-top que encuentra.
+(function () {
+  function textTop(code, text) {
+    var walker = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
+    var node;
+    while ((node = walker.nextNode())) {
+      var start = text === null ? node.nodeValue.search(/\S/) :
+        node.nodeValue.indexOf(text);
+      if (start >= 0) {
+        var range = document.createRange();
+        range.setStart(node, start);
+        range.setEnd(node, start + 1);
+        return range.getBoundingClientRect().top;
+      }
+    }
+    return null;
+  }
+  function moveDown(element, top) {
+    if (top === null) { return; }
+    var delta = top - element.getBoundingClientRect().top;
+    if (delta > 0) { element.style.paddingTop = delta + "px"; }
+  }
+  function alignMarginNotes() {
+    var containers = document.querySelectorAll(".column-margin.column-container");
+    containers.forEach(function (container) {
+      var cell = container.previousElementSibling;
+      var onMath = container.querySelectorAll("[data-math-row]");
+      if (cell && onMath.length) {
+        var rows = cell.querySelectorAll("mjx-mtr");
+        onMath.forEach(function (note) { note.style.paddingTop = "0px"; });
+        onMath.forEach(function (note) {
+          var row = rows[parseInt(note.getAttribute("data-math-row"), 10) - 1];
+          if (row) { moveDown(note, row.getBoundingClientRect().top); }
+        });
+        return;
+      }
+      if (!cell || !cell.classList.contains("cell")) { return; }
+      var onFigure = container.querySelectorAll("[data-figure-top]");
+      var image = cell.querySelector(".cell-output-display img");
+      if (onFigure.length && image) {
+        onFigure.forEach(function (note) { note.style.paddingTop = "0px"; });
+        onFigure.forEach(function (note) {
+          var box = image.getBoundingClientRect();
+          var share = parseFloat(note.getAttribute("data-figure-top"));
+          moveDown(note, box.top + share * box.height);
+        });
+        return;
+      }
+      var code = cell.querySelector(".cell-output-stdout pre code");
+      if (!code) { return; }
+      var anchored = container.querySelectorAll(
+        "[data-output-line], [data-code-line]"
+      );
+      var source = cell.querySelector("div.sourceCode pre code");
+      var first = container.firstElementChild;
+      if (first) { first.style.paddingTop = "0px"; }
+      anchored.forEach(function (note) { note.style.paddingTop = "0px"; });
+      if (anchored.length) {
+        anchored.forEach(function (note) {
+          if (note.hasAttribute("data-code-line") && source) {
+            moveDown(note, textTop(source, note.getAttribute("data-code-line")));
+          } else {
+            moveDown(note, textTop(code, note.getAttribute("data-output-line")));
+          }
+        });
+      } else if (first) {
+        moveDown(first, textTop(code, null));
+      }
+    });
+  }
+  window.addEventListener("load", alignMarginNotes);
+  window.addEventListener("resize", alignMarginNotes);
+  if (window.ResizeObserver) {
+    new ResizeObserver(alignMarginNotes).observe(document.body);
+  }
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(alignMarginNotes);
+  }
+  // las ecuaciones se dibujan un poco después de cargar la página
+  [500, 1500, 3000].forEach(function (wait) {
+    window.setTimeout(alignMarginNotes, wait);
+  });
+})();
+</script>
+```
+
+```{=html}
+<style>
+/* Modo presentación: lo que todavía no se ha revelado queda en fantasma */
+.pm-step { transition: opacity 0.25s ease; }
+.pm-ghost { opacity: 0.21; }
+/* la parte de la salida, del código o de la ecuación de la que habla la nota
+   que se acaba de revelar */
+.pm-hl { background-color: #fff1b8; color: #b22222; }
+mjx-mtr.pm-hl { color: inherit; }
+#pm-badge {
+  position: fixed; right: 14px; bottom: 12px; z-index: 2000;
+  font-size: 0.75rem; color: #666666; background: rgba(255, 255, 255, 0.9);
+  border: 1px solid #dddddd; border-radius: 4px; padding: 3px 9px;
+}
+</style>
+<script>
+// Modo presentación. Tecla P: activar o salir. Con el modo activo, todo lo
+// que queda por debajo se ve en fantasma (21 %) y cada pulsación de la
+// flecha derecha (o la barra espaciadora) revela el paso siguiente; la
+// flecha izquierda vuelve atrás. Un paso es un párrafo, un punto de una
+// lista, un bloque de código, su salida o una figura. Los títulos aparecen
+// con el primer paso de su sección.
+// Las notas al margen: una nota sin ancla aparece con lo que explica. Una
+// nota anclada (a una línea de la salida, a una fila de una ecuación o a una
+// altura de una figura) es un paso propio y, al aparecer, se resalta la
+// parte de la que habla. Una nota anclada a una línea del código aparece con
+// el código, con esa línea resaltada.
+// Si la nota lleva además data-output-columns="texto", de la salida solo se
+// resaltan las columnas de la tabla, desde la que empieza por ese texto
+// hasta la última (por ejemplo, las desviaciones típicas y la correlación).
+// Sin activar, el documento se ve entero.
+(function () {
+  var steps = [];       // cada paso: los elementos que se revelan juntos
+  var pending = [];     // títulos que esperan al paso siguiente
+  var index = 0;        // cuántos pasos están revelados
+  var codeStep = null;  // el paso del último bloque de código
+  var active = false;
+  var badge = null;
+  var ANCHORS = "[data-output-line], [data-code-line], [data-figure-top], " +
+    "[data-math-row]";
+
+  function addStep(element) {
+    var group = pending.concat([element]);
+    pending = [];
+    group.forEach(function (el) { el.classList.add("pm-step"); });
+    steps.push(group);
+  }
+  function visit(el) {
+    var tag = el.tagName;
+    if (tag === "SCRIPT" || tag === "STYLE" || el.id === "title-block-header") {
+      return;
+    }
+    if (tag === "SECTION") {
+      Array.prototype.forEach.call(el.children, visit);
+    } else if (/^H[1-6]$/.test(tag)) {
+      pending.push(el);
+    } else if (el.classList.contains("cell")) {
+      // el código y cada salida, por separado
+      Array.prototype.forEach.call(el.children, function (child) {
+        addStep(child);
+        if (child.querySelector("pre.sourceCode")) {
+          codeStep = steps.length - 1;
+        }
+      });
+    } else if (tag === "UL" || tag === "OL") {
+      Array.prototype.forEach.call(el.children, addStep);
+    } else if (el.classList.contains("column-margin")) {
+      if (!steps.length || pending.length) {
+        addStep(el);
+        return;
+      }
+      var anchored = el.querySelectorAll(ANCHORS);
+      if (!anchored.length) {
+        // nota sin ancla: aparece con lo que explica
+        el.classList.add("pm-step");
+        steps[steps.length - 1].push(el);
+        return;
+      }
+      var last = null;  // el paso de la última nota anclada
+      Array.prototype.forEach.call(anchored, function (note) {
+        note.classList.add("pm-step");
+        if (note.hasAttribute("data-code-line") && codeStep !== null) {
+          steps[codeStep].push(note);
+          last = steps[codeStep];
+        } else {
+          steps.push([note]);
+          last = steps[steps.length - 1];
+        }
+      });
+      // el texto sin ancla de la misma nota aparece con la última anclada
+      var siblings = anchored[0].parentElement.children;
+      Array.prototype.forEach.call(siblings, function (child) {
+        if (!child.matches(ANCHORS) && !child.querySelector(ANCHORS)) {
+          child.classList.add("pm-step");
+          last.push(child);
+        }
+      });
+    } else {
+      addStep(el);
+    }
+  }
+  function collect() {
+    var root = document.getElementById("quarto-document-content");
+    if (!root) { return; }
+    Array.prototype.forEach.call(root.children, visit);
+    if (pending.length) { addStep(pending.pop()); }
+  }
+
+  // ---- que resaltar con cada nota anclada ---------------------------------
+  function annotated(note) {
+    var container = note.closest(".column-container");
+    return container ? container.previousElementSibling : null;
+  }
+  function outputLines(note) {
+    var cell = annotated(note);
+    var code = cell ? cell.querySelector(".cell-output-stdout pre code") : null;
+    if (!code) { return []; }
+    if (!code.getAttribute("data-pm-lines")) {
+      // una vez: cada línea de la salida en su propio span
+      var lines = code.textContent.split("\n");
+      code.textContent = "";
+      lines.forEach(function (line, i) {
+        var span = document.createElement("span");
+        span.className = "pm-line";
+        span.textContent = line;
+        code.appendChild(span);
+        if (i < lines.length - 1) {
+          code.appendChild(document.createTextNode("\n"));
+        }
+      });
+      code.setAttribute("data-pm-lines", "1");
+    }
+    var spans = code.querySelectorAll(".pm-line");
+    var text = note.getAttribute("data-output-line");
+    var start = -1;
+    for (var i = 0; i < spans.length; i += 1) {
+      if (spans[i].textContent.indexOf(text) >= 0) { start = i; break; }
+    }
+    if (start < 0) { return []; }
+    // la línea y las que siguen, hasta una línea en blanco o una de guiones.
+    // Si la nota siguiente está anclada a otra línea de la misma salida, solo
+    // hasta esa línea. Con data-output-rows="n", solo n líneas.
+    var next = note.nextElementSibling;
+    while (next && !next.hasAttribute("data-output-line")) {
+      next = next.nextElementSibling;
+    }
+    var stop = next ? next.getAttribute("data-output-line") : null;
+    var rows = parseInt(note.getAttribute("data-output-rows"), 10);
+    var found = [spans[start]];
+    for (var j = start + 1; j < spans.length; j += 1) {
+      var line = spans[j].textContent;
+      if (line.trim() === "" || line.indexOf("---") === 0) { break; }
+      if (stop && line.indexOf(stop) >= 0) { break; }
+      if (rows && found.length >= rows) { break; }
+      found.push(spans[j]);
+    }
+    var column = note.getAttribute("data-output-columns");
+    return column ? columnParts(found, column) : found;
+  }
+  // Solo unas columnas de la tabla: desde la columna cuya cabecera empieza
+  // por ese texto hasta el final de la cabecera. Las filas de la tabla son
+  // las líneas que siguen a la cabecera y empiezan por un espacio (así las
+  // escribe lme4). La primera que no empieza por un espacio ya no es tabla.
+  function columnParts(lines, text) {
+    var header = -1;
+    var from = -1;
+    for (var i = 0; i < lines.length && header < 0; i += 1) {
+      from = lines[i].textContent.indexOf(text);
+      if (from >= 0) { header = i; }
+    }
+    if (header < 0) { return lines; }
+    var to = lines[header].textContent.length;
+    var parts = [];
+    for (var j = header; j < lines.length; j += 1) {
+      if (j > header && lines[j].textContent.charAt(0) !== " ") { break; }
+      parts.push(linePart(lines[j], from, to));
+    }
+    return parts;
+  }
+  // el trozo de una línea entre dos posiciones, en su propio span (una vez)
+  function linePart(line, from, to) {
+    var part = line.querySelector(".pm-part");
+    if (part) { return part; }
+    var content = line.textContent;
+    part = document.createElement("span");
+    part.className = "pm-part";
+    part.textContent = content.slice(from, to);
+    line.textContent = "";
+    line.appendChild(document.createTextNode(content.slice(0, from)));
+    line.appendChild(part);
+    line.appendChild(document.createTextNode(content.slice(to)));
+    return part;
+  }
+  function codeLine(note) {
+    var cell = annotated(note);
+    var source = cell ? cell.querySelector("div.sourceCode pre code") : null;
+    if (!source) { return []; }
+    var text = note.getAttribute("data-code-line");
+    var walker = document.createTreeWalker(source, NodeFilter.SHOW_TEXT);
+    var node;
+    while ((node = walker.nextNode())) {
+      if (node.nodeValue.indexOf(text) >= 0) {
+        var line = node.parentElement.closest("span[id^='cb']");
+        return line ? [line] : [];
+      }
+    }
+    return [];
+  }
+  function mathRow(note) {
+    var block = annotated(note);
+    var rows = block ? block.querySelectorAll("mjx-mtr") : [];
+    var row = rows[parseInt(note.getAttribute("data-math-row"), 10) - 1];
+    return row ? [row] : [];
+  }
+  function highlight() {
+    Array.prototype.forEach.call(
+      document.querySelectorAll(".pm-hl"),
+      function (el) { el.classList.remove("pm-hl"); }
+    );
+    if (!active || index === 0) { return; }
+    steps[index - 1].forEach(function (el) {
+      var targets = [];
+      if (el.hasAttribute("data-output-line")) {
+        targets = outputLines(el);
+      } else if (el.hasAttribute("data-code-line")) {
+        targets = codeLine(el);
+      } else if (el.hasAttribute("data-math-row")) {
+        targets = mathRow(el);
+      }
+      targets.forEach(function (target) { target.classList.add("pm-hl"); });
+    });
+  }
+
+  function render() {
+    steps.forEach(function (group, i) {
+      group.forEach(function (el) {
+        el.classList.toggle("pm-ghost", active && i >= index);
+      });
+    });
+    highlight();
+    if (badge) { badge.style.display = active ? "block" : "none"; }
+  }
+  function bringIntoView(group) {
+    var box = group[group.length - 1].getBoundingClientRect();
+    var top = group[0].getBoundingClientRect().top;
+    if (box.bottom > window.innerHeight * 0.85 || top < 70) {
+      window.scrollTo({
+        top: window.scrollY + top - window.innerHeight * 0.25,
+        behavior: "smooth"
+      });
+    }
+  }
+  function start() {
+    // lo que ya queda por encima de la ventana se da por revelado
+    index = 0;
+    while (index < steps.length &&
+           steps[index][0].getBoundingClientRect().top < 100) {
+      index += 1;
+    }
+    active = true;
+    render();
+  }
+  function move(delta) {
+    var next = Math.max(0, Math.min(steps.length, index + delta));
+    if (next === index) { return; }
+    index = next;
+    render();
+    if (index > 0) { bringIntoView(steps[index - 1]); }
+  }
+  document.addEventListener("keydown", function (event) {
+    var target = event.target;
+    if (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) { return; }
+    if (event.metaKey || event.ctrlKey || event.altKey) { return; }
+    if (event.key === "p" || event.key === "P") {
+      if (active) { active = false; render(); } else { start(); }
+      return;
+    }
+    if (!active) { return; }
+    if (event.key === "ArrowRight" || event.key === " " ||
+        event.key === "PageDown") {
+      event.preventDefault();
+      move(1);
+    } else if (event.key === "ArrowLeft" || event.key === "PageUp") {
+      event.preventDefault();
+      move(-1);
+    } else if (event.key === "Escape") {
+      active = false;
+      render();
+    } else if (event.key === "F5" || event.key === "b" || event.key === ".") {
+      // botones de un mando de presentación (iniciar, pantalla en negro):
+      // con el modo activo no hacen nada, para no recargar la página
+      event.preventDefault();
+    }
+  });
+  window.addEventListener("load", function () {
+    collect();
+    badge = document.createElement("div");
+    badge.id = "pm-badge";
+    badge.textContent = "Modo presentación: → avanzar, ← volver, P salir";
+    badge.style.display = "none";
+    document.body.appendChild(badge);
+  });
+})();
+</script>
+```

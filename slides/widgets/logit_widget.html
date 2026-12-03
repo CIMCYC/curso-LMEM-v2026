@@ -1,0 +1,36 @@
+<div id="logit-widget-plogis" class="lgw lgw-top">
+  <!-- left column: log-odds. Right column: probability. The two columns sit on the two words of the diagram -->
+  <div class="lgw-col">
+    <input id="lgw-x" type="range" min="-6" max="6" step="0.1" value="2" aria-label="log-odds">
+    <code class="lgw-call" id="lgw-x-call">plogis(2)</code>
+  </div>
+  <div class="lgw-col">
+    <code class="lgw-out" id="lgw-x-out">[1] 0.8807971</code>
+  </div>
+</div>
+<!-- SPLIT: the document puts the diagram between the two halves of the widget -->
+<div id="logit-widget-qlogis" class="lgw lgw-bottom">
+  <div class="lgw-col">
+    <code class="lgw-out" id="lgw-p-out">[1] 1.99243</code>
+  </div>
+  <div class="lgw-col">
+    <code class="lgw-call" id="lgw-p-call">qlogis(0.88)</code>
+    <input id="lgw-p" type="range" min="0.01" max="0.99" step="0.01" value="0.88" aria-label="probabilidad">
+  </div>
+  <style>
+    /* as wide as the diagram (fig-width 6 in = 576 px) and two equal columns:
+       their centres are the two words of the diagram, at 25 % and 75 % */
+    .lgw { display: grid; grid-template-columns: 1fr 1fr; width: 100%; max-width: 576px; }
+    .lgw-top { align-items: end; margin: 1em 0 0.5em 0; }
+    .lgw-bottom { align-items: start; margin: -0.6em 0 1.4em 0; }
+    .lgw-col { display: flex; flex-direction: column; align-items: center; gap: 0.6em; }
+    .lgw input[type=range] { width: 210px; max-width: 90%; accent-color: #555555; }
+    /* the call looks like a code chunk of the document and the result like its output */
+    .lgw code { font-size: 0.875em; color: #003b4f; white-space: pre; padding: 0.3em 0.65em; width: 10.5em; }
+    .lgw-call { background-color: rgba(233, 236, 239, 0.65); border-radius: 3px; }
+    .lgw-out { border-left: 4px solid #bdbdbd; border-radius: 4px; background-color: #fcfcfc; color: #1f1f1f; }
+    .lgw-fu { color: #4758ab; }
+    .lgw-num { color: #ad0000; }
+  </style>
+  <!-- JS: the document inserts logit_widget.js here, inside the second half -->
+</div>
