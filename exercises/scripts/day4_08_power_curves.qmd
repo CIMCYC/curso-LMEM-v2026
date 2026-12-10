@@ -1,0 +1,427 @@
+---
+title: "4.8 · Curvas de potencia: código"
+abstract: |
+  El código del tutorial 4.8, desde la sección «Preparación», para ejecutarlo paso a paso.
+author: "Filip Andras — CIMCYC, Universidad de Granada"
+date: today
+lang: es
+format:
+  html:
+    theme: cosmo
+    toc: true
+    toc-location: left
+    embed-resources: true
+    include-in-header:
+      - text: |
+          <style>
+          /* no horizontal scrollbar on wide console output (required) */
+          pre, pre code { white-space: pre-wrap; word-wrap: break-word; }
+          </style>
+execute:
+  warning: false
+  message: false
+---
+
+# Simular un experimento en R
+
+## Preparación
+
+Abre antes el proyecto `exercises.Rproj`: `here()` busca los archivos desde ahí.
+
+```{r}
+#| label: install-packages
+#| eval: false
+
+# install.packages("MASS")     # para la distribución normal multivariante
+# install.packages("lme4")     # para los modelos mixtos
+# install.packages("lmerTest") # para los p-valores de los modelos mixtos
+# install.packages("ggplot2")  # para los gráficos
+# install.packages("here")     # para las rutas desde la raíz del proyecto
+```
+
+```{r}
+#| label: setup
+
+library(MASS)
+library(lme4)
+library(lmerTest)
+library(ggplot2)
+library(here)
+
+options(scipen = 999) # evita la notación científica
+options(width = 120)  # salida de consola más ancha para el HTML
+set.seed(42)          # semilla para que los resultados se puedan reproducir
+
+# Si no está abierto el proyecto exercises.Rproj, here() apunta a otra
+# carpeta y no encuentra los archivos: mejor parar aquí con un mensaje claro
+if (!file.exists(here("exercises.Rproj"))) {
+  stop("Abre el proyecto exercises.Rproj (carpeta exercises) y vuelve a ejecutar el bloque.")
+}
+```
+
+## La función
+
+```{r}
+#| label: define-gendat-ldt-crossed-log
+
+# Parámetros del modelo (en escala logarítmica):
+#   b0        log del tiempo medio: exp(6.59) ~ 730 ms
+#   b1        efecto de la frecuencia (~70 ms en la escala de los tiempos)
+#   tau_u0    desviación típica de los interceptos de los sujetos
+#   tau_u1    desviación típica de las pendientes de los sujetos
+#   rho       correlación entre los interceptos y las pendientes de los sujetos
+#   tau_w     desviación típica de los interceptos de los ítems
+#   sigma     desviación típica residual
+gendat_ldt_crossed_log <- function(n = 20,   # sujetos
+                                   k = 20,   # ítems por condición
+                                   b0 = 6.59,
+                                   b1 = 0.10,
+                                   tau_u0 = 0.2,
+                                   tau_u1 = 0.02,
+                                   rho = -0.5,
+                                   tau_w = 0.1,
+                                   sigma = 0.25) {
+  # Diseño cruzado: todos los sujetos responden a todos los ítems
+  sim_dat          <- expand.grid(item = 1:(k * 2), subj = 1:n)
+  sim_dat$cond_dev <- rep(c(-0.5, 0.5), each = k)
+
+  # Interceptos y pendientes variables de los sujetos, correlacionados
+  Sigma_u <- matrix(c(tau_u0^2, rho * tau_u0 * tau_u1,
+                      rho * tau_u0 * tau_u1, tau_u1^2),
+                    nrow = 2)
+  u <- mvrnorm(n = length(unique(sim_dat$subj)),
+               mu = c(0, 0),
+               Sigma = Sigma_u)
+
+  # Interceptos variables de los ítems
+  w <- rnorm(n = length(unique(sim_dat$item)), mean = 0, sd = tau_w)
+
+  # Los tiempos, fila a fila, con rlnorm() en vez de rnorm()
+  N  <- dim(sim_dat)[1]
+  rt <- rep(NA, N)
+  for (i in 1:N) {
+    rt[i] <- rlnorm(n = 1,
+                    meanlog = b0 +
+                      u[sim_dat[i, ]$subj, 1] +
+                      w[sim_dat[i, ]$item] +
+                      (b1 + u[sim_dat[i, ]$subj, 2]) * sim_dat[i, ]$cond_dev,
+                    sdlog = sigma)
+  }
+
+  sim_dat$rt   <- rt
+  sim_dat$subj <- factor(sim_dat$subj)
+  sim_dat$item <- factor(sim_dat$item)
+  sim_dat
+}
+```
+
+## Un conjunto de datos
+
+```{r}
+#| label: generate-one-dataset
+
+sim_dat <- gendat_ldt_crossed_log(n = 100, k = 100)
+
+head(sim_dat)
+```
+
+## El modelo
+
+```{r}
+#| label: fit-one-model
+
+m <- lmer(log(rt) ~ 1 + cond_dev +
+            (1 + cond_dev | subj) +
+            (1 | item),
+          data = sim_dat,
+          control = lmerControl(calc.derivs = FALSE))
+```
+
+```{r}
+#| label: summary-one-model
+
+summary(m)
+```
+
+# Calcular la potencia
+
+## Intervalos de confianza
+
+```{r}
+#| label: define-calculate-power-ci
+
+calculate_power_ci <- function(n_significant, n_total, conf_level = 0.95) {
+  # Sin datos no hay intervalo
+  if (is.na(n_significant) || is.na(n_total) || n_total == 0) {
+    return(c(power = NA, lower = NA, upper = NA))
+  }
+
+  # El número de resultados significativos: un entero entre 0 y n_total
+  n_significant <- as.integer(round(n_significant))
+  n_total       <- as.integer(round(n_total))
+  if (n_significant < 0) {
+    n_significant <- 0
+  }
+  if (n_significant > n_total) {
+    n_significant <- n_total
+  }
+
+  # El intervalo exacto de Clopper-Pearson
+  test_result <- binom.test(x = n_significant,
+                            n = n_total,
+                            conf.level = conf_level)
+
+  c(power = unname(test_result$estimate),
+    lower = test_result$conf.int[1],
+    upper = test_result$conf.int[2])
+}
+```
+
+## Primera cuadrícula: sujetos × tamaño del efecto
+
+### La cuadrícula
+
+```{r}
+#| label: build-power-grid-1d
+
+# La cuadrícula: número de sujetos x tamaño del efecto
+sample_sizes <- c(24, 36, 48, 60, 72, 84, 96)
+effect_sizes <- c(0.06, 0.10, 0.14)
+n_item       <- 40 # ítems por condición, fijo
+
+power_grid       <- expand.grid(n = sample_sizes, b1 = effect_sizes)
+power_grid$power <- NA
+
+head(power_grid)
+```
+
+```{r}
+#| label: total-simulations-budget
+
+nsim <- 1000 # simulaciones por fila
+
+nrow(power_grid)        # combinaciones de n y tamaño del efecto
+nrow(power_grid) * nsim # modelos que hay que ajustar
+```
+
+### El bucle
+
+```{r}
+#| label: power-grid-1d-nested-loops
+#| eval: false
+
+# Bucle 2: una vuelta por cada fila de la cuadrícula
+for (row in 1:nrow(power_grid)) {
+  n_subj <- power_grid$n[row]
+  effect <- power_grid$b1[row]
+
+  message(sprintf("Simulando: n=%d, b1=%.2f (%d/%d)",
+                  n_subj, effect, row, nrow(power_grid)))
+
+  pvals <- rep(NA, nsim)
+  # Bucle 1: nsim conjuntos de datos, con un modelo y un p-valor cada uno
+  for (i in 1:nsim) {
+    sim_dat <- gendat_ldt_crossed_log(n = n_subj, k = n_item,
+                                      b0 = 6.59, b1 = effect,
+                                      tau_u0 = 0.2, tau_u1 = 0.02,
+                                      rho = -0.5, tau_w = 0.1, sigma = 0.25)
+
+    m <- lmer(log(rt) ~ 1 + cond_dev +
+                (1 + cond_dev | subj) +
+                (1 | item),
+              data = sim_dat,
+              control = lmerControl(calc.derivs = FALSE))
+
+    pvals[i] <- summary(m)$coefficients[2, 5]
+  }
+  power_grid$power[row] <- mean(pvals < 0.05)
+}
+
+# save(power_grid,
+#      file = here("output", "power_grid_sub_eff.RData"))
+```
+
+```{r}
+#| label: load-power-grid-1d
+
+load(file = here("output", "power_grid_sub_eff.RData"))
+```
+
+### Los intervalos de confianza
+
+```{r}
+#| label: compute-ci-power-grid-1d
+
+# Cuántas simulaciones salieron significativas en cada fila
+power_grid$n_sig    <- round(power_grid$power * nsim)
+power_grid$lower_ci <- NA
+power_grid$upper_ci <- NA
+
+for (row in 1:nrow(power_grid)) {
+  ci <- calculate_power_ci(n_significant = power_grid$n_sig[row],
+                           n_total = nsim)
+  power_grid$lower_ci[row] <- ci["lower"]
+  power_grid$upper_ci[row] <- ci["upper"]
+}
+```
+
+```{r}
+#| label: print-ci-power-grid-1d
+
+power_grid[, c("n", "b1", "power", "lower_ci", "upper_ci")]
+```
+
+### Las curvas de potencia
+
+```{r}
+#| label: power-curves-figure
+
+# Las curvas de potencia: una por tamaño del efecto, con su intervalo de
+# confianza como banda del mismo color. Las líneas discontinuas marcan el
+# 80 % y el 95 %
+power_grid$effect <- factor(sprintf("%.2f", power_grid$b1))
+
+ggplot(data = power_grid,
+       mapping = aes(x = n, y = power, group = effect)) +
+  geom_hline(yintercept = c(0.80, 0.95), linetype = "dashed") +
+  geom_ribbon(mapping = aes(ymin = lower_ci, ymax = upper_ci, fill = effect),
+              alpha = 0.2) +
+  geom_line(mapping = aes(colour = effect), linewidth = 0.8) +
+  geom_point(mapping = aes(colour = effect, shape = effect), size = 2.6) +
+  scale_colour_manual(values = c("#E69F00", "#56B4E9", "#009E73")) +
+  scale_fill_manual(values = c("#E69F00", "#56B4E9", "#009E73")) +
+  scale_shape_manual(values = c(16, 17, 15)) +
+  scale_x_continuous(breaks = sample_sizes) +
+  scale_y_continuous(limits = c(0, 1),
+                     breaks = seq(from = 0, to = 1, by = 0.2)) +
+  labs(x = "Sujetos (n)", y = "Potencia",
+       colour = "b1", fill = "b1", shape = "b1") +
+  theme_classic(base_size = 13) +
+  theme(legend.position = "inside",
+        legend.position.inside = c(0.88, 0.3))
+```
+
+## Segunda cuadrícula: sujetos × ítems
+
+### La cuadrícula
+
+```{r}
+#| label: build-power-grid-2d
+
+# La cuadrícula: número de sujetos x número de ítems por condición
+sample_sizes_2d <- c(24, 36, 48, 60, 72, 84, 96)
+item_numbers_2d <- c(40, 60, 80, 100, 120)
+effect_fixed    <- 0.06
+
+power_grid_2d       <- expand.grid(n = sample_sizes_2d, nitem = item_numbers_2d)
+power_grid_2d$power <- NA
+
+head(power_grid_2d)
+```
+
+```{r}
+#| label: total-simulations-budget-2d
+
+nsim <- 500 # menos simulaciones por casilla: la cuadrícula es más grande
+
+nrow(power_grid_2d) * nsim # modelos que hay que ajustar
+```
+
+### El bucle
+
+```{r}
+#| label: power-grid-2d-nested-loops
+#| eval: false
+
+# Bucle 2: una vuelta por cada casilla de la cuadrícula
+for (row in 1:nrow(power_grid_2d)) {
+  n_subj  <- power_grid_2d$n[row]
+  n_items <- power_grid_2d$nitem[row]
+
+  message(sprintf("Simulando: n=%d, k=%d (%d/%d)",
+                  n_subj, n_items, row, nrow(power_grid_2d)))
+
+  pvals <- rep(NA, nsim)
+  # Bucle 1: nsim conjuntos de datos, con un modelo y un p-valor cada uno
+  for (i in 1:nsim) {
+    sim_dat <- gendat_ldt_crossed_log(n = n_subj, k = n_items,
+                                      b0 = 6.59, b1 = effect_fixed,
+                                      tau_u0 = 0.2, tau_u1 = 0.02,
+                                      rho = -0.5, tau_w = 0.1, sigma = 0.25)
+
+    m <- lmer(log(rt) ~ 1 + cond_dev +
+                (1 + cond_dev | subj) +
+                (1 | item),
+              data = sim_dat,
+              control = lmerControl(calc.derivs = FALSE))
+
+    pvals[i] <- summary(m)$coefficients[2, 5]
+  }
+  power_grid_2d$power[row] <- mean(pvals < 0.05)
+}
+
+# save(power_grid_2d,
+#      file = here("output", "power_grid_2d.RData"))
+```
+
+```{r}
+#| label: load-power-grid-2d
+
+load(file = here("output", "power_grid_2d.RData"))
+```
+
+### Los intervalos de confianza
+
+```{r}
+#| label: compute-ci-power-grid-2d
+
+# Cuántas simulaciones salieron significativas en cada casilla
+power_grid_2d$n_sig    <- round(power_grid_2d$power * nsim)
+power_grid_2d$lower_ci <- NA
+power_grid_2d$upper_ci <- NA
+
+for (row in 1:nrow(power_grid_2d)) {
+  ci <- calculate_power_ci(n_significant = power_grid_2d$n_sig[row],
+                           n_total = nsim)
+  power_grid_2d$lower_ci[row] <- ci["lower"]
+  power_grid_2d$upper_ci[row] <- ci["upper"]
+}
+```
+
+```{r}
+#| label: print-ci-power-grid-2d
+
+power_grid_2d[, c("n", "nitem", "power", "lower_ci", "upper_ci")]
+```
+
+### El mapa de calor
+
+```{r}
+#| label: power-heatmap-figure
+
+# El mapa de calor: una casilla por combinación de sujetos e ítems, con su
+# potencia y, entre corchetes, su intervalo de confianza. El color va del
+# rojo al verde y pasa por el amarillo en el 80 %
+ggplot(data = power_grid_2d,
+       mapping = aes(x = factor(n), y = factor(nitem), fill = power)) +
+  geom_tile(colour = "white") +
+  geom_text(mapping = aes(label = sprintf("%.3f", power)),
+            colour = "black", size = 4, fontface = "bold", vjust = -0.2) +
+  geom_text(mapping = aes(label = sprintf("[%.2f, %.2f]", lower_ci, upper_ci)),
+            colour = "grey40", size = 2.5, vjust = 1.9) +
+  scale_fill_gradient2(low = "#d73027", mid = "#fee08b", high = "#1a9850",
+                       midpoint = 0.80, limits = c(0, 1),
+                       breaks = seq(from = 0, to = 1, by = 0.2),
+                       name = "Potencia",
+                       guide = guide_legend(reverse = TRUE)) +
+  labs(x = "Sujetos (n)", y = "\u00cdtems por condici\u00f3n") +
+  theme_classic(base_size = 13)
+```
+
+# Session information
+
+```{r}
+#| label: session-info
+
+sessionInfo()
+```

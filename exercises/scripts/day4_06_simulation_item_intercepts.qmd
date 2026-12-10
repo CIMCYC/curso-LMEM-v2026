@@ -1,0 +1,403 @@
+---
+title: "4.6 · Diseño cruzado e interceptos variables por palabra: código"
+abstract: |
+  El código del tutorial 4.6, desde la sección «Preparación», para ejecutarlo paso a paso.
+author: "Filip Andras — CIMCYC, Universidad de Granada"
+date: today
+lang: es
+format:
+  html:
+    theme: cosmo
+    toc: true
+    toc-location: left
+    embed-resources: true
+    include-in-header:
+      - text: |
+          <style>
+          /* no horizontal scrollbar on wide console output (required) */
+          pre, pre code { white-space: pre-wrap; word-wrap: break-word; }
+          </style>
+execute:
+  warning: false
+  message: false
+---
+
+# Simular un experimento en R
+
+## Preparación
+
+Abre antes el proyecto `exercises.Rproj`: `here()` busca los archivos desde ahí.
+
+```{r}
+#| label: install-packages
+#| eval: false
+
+# install.packages("MASS")     # para la distribución normal multivariante
+# install.packages("lme4")     # para los modelos mixtos
+# install.packages("lmerTest") # para los p-valores de los modelos mixtos
+# install.packages("ggplot2")  # para los gráficos
+# install.packages("rio")      # para importar datos (se usa en el tutorial 4.7)
+# install.packages("here")     # para las rutas desde la raíz del proyecto
+```
+
+```{r}
+#| label: setup
+
+library(MASS)
+library(lme4)
+library(lmerTest)
+library(ggplot2)
+library(here)
+
+options(scipen = 999) # evita la notación científica
+options(width = 120)  # salida de consola más ancha para el HTML
+set.seed(42)          # semilla para que los resultados se puedan reproducir
+
+# Si no está abierto el proyecto exercises.Rproj, here() apunta a otra
+# carpeta y no encuentra los archivos: mejor parar aquí con un mensaje claro
+if (!file.exists(here("exercises.Rproj"))) {
+  stop("Abre el proyecto exercises.Rproj (carpeta exercises) y vuelve a ejecutar el bloque.")
+}
+```
+
+## Un conjunto de datos
+
+### El diseño cruzado
+
+```{r}
+#| label: build-crossed-design
+
+n <- 20 # sujetos
+k <- 20 # ítems por condición (40 ítems en total)
+
+# Diseño cruzado: todos los sujetos responden a todos los ítems
+sim_dat <- expand.grid(item = 1:(k * 2), subj = 1:n)
+
+# Condición de cada ítem: los k primeros son de frecuencia alta (-0.5) y
+# los k siguientes, de frecuencia baja (+0.5)
+sim_dat$cond_dev <- rep(c(-0.5, 0.5), each = k)
+
+head(sim_dat)
+```
+
+### Los ajustes por palabra
+
+```{r}
+#| label: generate-item-adjustments
+
+tau_w <- 15 # desviación típica de los interceptos de los ítems
+
+# Un ajuste por cada ítem
+w <- rnorm(n = length(unique(sim_dat$item)), mean = 0, sd = tau_w)
+w
+```
+
+### El término nuevo
+
+```{r}
+#| label: show-new-term
+#| eval: false
+
+rt[i] <- rnorm(n = 1,
+               mean = b0 +                     # intercepto
+                 u[sim_dat[i, ]$subj, 1] +     # ajuste al intercepto (sujeto)
+                 w[sim_dat[i, ]$item] +        # ajuste al intercepto (ítem)
+                 (b1 +                         # efecto de la frecuencia
+                    u[sim_dat[i, ]$subj, 2]) * # ajuste a la pendiente (sujeto)
+                 sim_dat[i, ]$cond_dev,
+               sd = sigma)                     # ruido
+```
+
+## Una función
+
+```{r}
+#| label: define-gendat-ldt-crossed
+
+gendat_ldt_crossed <- function(n = 20,   # sujetos
+                               k = 20,   # ítems por condición
+                               b0 = 725,
+                               b1 = 50,
+                               tau_u0 = 150,
+                               tau_u1 = 20,
+                               rho = -0.5,
+                               tau_w = 15,
+                               sigma = 200) {
+  # Diseño cruzado: todos los sujetos responden a todos los ítems
+  sim_dat          <- expand.grid(item = 1:(k * 2), subj = 1:n)
+  sim_dat$cond_dev <- rep(c(-0.5, 0.5), each = k)
+
+  # Interceptos y pendientes variables de los sujetos, correlacionados
+  Sigma_u <- matrix(c(tau_u0^2, rho * tau_u0 * tau_u1,
+                      rho * tau_u0 * tau_u1, tau_u1^2),
+                    nrow = 2)
+  u <- mvrnorm(n = length(unique(sim_dat$subj)),
+               mu = c(0, 0),
+               Sigma = Sigma_u)
+
+  # Interceptos variables de los ítems
+  w <- rnorm(n = length(unique(sim_dat$item)), mean = 0, sd = tau_w)
+
+  # Los tiempos, fila a fila
+  N  <- dim(sim_dat)[1]
+  rt <- rep(NA, N)
+  for (i in 1:N) {
+    rt[i] <- rnorm(n = 1,
+                   mean = b0 +
+                     u[sim_dat[i, ]$subj, 1] +
+                     w[sim_dat[i, ]$item] +
+                     (b1 + u[sim_dat[i, ]$subj, 2]) * sim_dat[i, ]$cond_dev,
+                   sd = sigma)
+  }
+
+  sim_dat$rt   <- rt
+  sim_dat$subj <- factor(sim_dat$subj)
+  sim_dat$item <- factor(sim_dat$item)
+  sim_dat
+}
+```
+
+```{r}
+#| label: test-gendat-ldt-crossed
+
+sim_dat <- gendat_ldt_crossed(n = 20, k = 20)
+
+dim(sim_dat) # 20 sujetos x 40 ítems = 800 observaciones
+head(sim_dat)
+```
+
+```{r}
+#| label: head-41-sim-dat
+
+head(sim_dat, 41)
+```
+
+```{r}
+#| label: xtabs-subj-cond
+
+xtabs(~ subj + cond_dev, data = sim_dat)
+```
+
+```{r}
+#| label: xtabs-cond-item
+
+xtabs(~ cond_dev + item, data = sim_dat)
+```
+
+```{r}
+#| label: xtabs-subj-item
+
+xtabs(~ subj + item, data = sim_dat)
+```
+
+## ¿Cómo son los tiempos simulados?
+
+```{r}
+#| label: histogram-simulated-rt
+
+sim_dat <- gendat_ldt_crossed(n = 64, k = 40)
+
+hist(x = sim_dat$rt, breaks = 30, main = NULL,
+     xlab = "rt (ms)", ylab = "Ensayos",
+     col = "grey70", border = "white")
+```
+
+# Ajustar el modelo
+
+```{r}
+#| label: fit-crossed-model
+
+m <- lmer(rt ~ 1 + cond_dev +
+            (1 + cond_dev | subj) +
+            (1 | item),
+          data = sim_dat,
+          control = lmerControl(calc.derivs = FALSE))
+
+summary(m)
+```
+
+# Calcular la potencia
+
+## El bucle
+
+```{r}
+#| label: power-simulation-crossed
+
+set.seed(42)
+
+nsim  <- 1000          # número de simulaciones
+pvals <- rep(NA, nsim) # vector para guardar los p-valores
+
+for (i in 1:nsim) {
+  sim_dat <- gendat_ldt_crossed(n = 20, k = 20)
+
+  m <- lmer(rt ~ 1 + cond_dev +
+              (1 + cond_dev | subj) +
+              (1 | item),
+            data = sim_dat,
+            control = lmerControl(calc.derivs = FALSE))
+
+  pvals[i] <- summary(m)$coefficients[2, 5]
+}
+
+power <- mean(pvals < 0.05)
+power
+
+# save(nsim, pvals, power,
+#      file = here("output", "day4_06_power_simulation_crossed.RData"))
+```
+
+```{r}
+#| label: load-power-simulation-crossed
+
+# Para no esperar al bucle anterior: load() carga su resultado guardado
+load(file = here("output", "day4_06_power_simulation_crossed.RData"))
+power
+```
+
+## Variar la N
+
+```{r}
+#| label: power-grid-sample-sizes
+
+set.seed(42)
+
+# La cuadrícula: los tamaños de muestra, en ítems por condición
+sample_sizes <- c(5, 10, 15, 20, 30, 40)
+
+power_grid       <- data.frame(k = sample_sizes)
+power_grid$power <- NA
+
+# Menos simulaciones que antes, para que el bucle no tarde demasiado
+nsim <- 300 # simulaciones por tamaño de muestra
+
+# Bucle 2: una vuelta por cada tamaño de muestra
+for (row in 1:nrow(power_grid)) {
+  n_item <- power_grid$k[row]
+  print(paste("Evaluando k =", n_item)) # mensaje para seguir el avance
+
+  pvals <- rep(NA, nsim)
+  # Bucle 1: nsim conjuntos de datos, con un modelo y un p-valor cada uno
+  for (i in 1:nsim) {
+    sim_dat <- gendat_ldt_crossed(n = 20, k = n_item)
+
+    m <- lmer(rt ~ 1 + cond_dev +
+                (1 + cond_dev | subj) +
+                (1 | item),
+              data = sim_dat,
+              control = lmerControl(calc.derivs = FALSE))
+
+    pvals[i] <- summary(m)$coefficients[2, 5]
+  }
+  power_grid$power[row] <- mean(pvals < 0.05)
+}
+
+power_grid
+
+# save(sample_sizes, power_grid, nsim,
+#      file = here("output", "day4_06_power_grid_sample_sizes.RData"))
+```
+
+```{r}
+#| label: power-curve-figure
+
+# Para no esperar al bucle anterior: load() carga su resultado guardado
+load(file = here("output", "day4_06_power_grid_sample_sizes.RData"))
+
+# La curva de potencia: un punto por cada fila de power_grid.
+# Las líneas discontinuas marcan el 80 % y el 95 %
+ggplot(data = power_grid, mapping = aes(x = k, y = power)) +
+  geom_hline(yintercept = c(0.80, 0.95), linetype = "dashed") +
+  geom_line(colour = "firebrick", linewidth = 0.8) +
+  geom_point(colour = "firebrick", size = 2.6) +
+  scale_x_continuous(breaks = sample_sizes) +
+  scale_y_continuous(limits = c(0, 1),
+                     breaks = seq(from = 0, to = 1, by = 0.2)) +
+  labs(x = "Palabras de cada frecuencia (k)", y = "Potencia") +
+  theme_classic(base_size = 13)
+```
+
+# Recuperación de los parámetros
+
+```{r}
+#| label: parameter-recovery-crossed
+
+set.seed(42)
+
+nsim   <- 1000
+params <- matrix(rep(NA, nsim * 7), ncol = 7)
+
+for (i in 1:nsim) {
+  sim_dat <- gendat_ldt_crossed(n = 20, k = 20)
+
+  m <- lmer(rt ~ 1 + cond_dev +
+              (1 + cond_dev | subj) +
+              (1 | item),
+            data = sim_dat,
+            control = lmerControl(calc.derivs = FALSE))
+
+  params[i, 1] <- summary(m)$coefficients[1, 1] # intercepto
+  params[i, 2] <- summary(m)$coefficients[2, 1] # pendiente
+  params[i, 3] <- attr(VarCorr(m), "sc")        # sigma (ruido)
+  vc           <- as.data.frame(VarCorr(m))
+  params[i, 4] <- vc$sdcor[1]                   # tau_w (palabras)
+  params[i, 5] <- vc$sdcor[2]                   # tau_u0 (interceptos)
+  params[i, 6] <- vc$sdcor[3]                   # tau_u1 (pendientes)
+  params[i, 7] <- vc$sdcor[4]                   # rho (correlación)
+}
+
+# save(nsim, params,
+#      file = here("output", "day4_06_parameter_recovery_crossed.RData"))
+```
+
+```{r}
+#| label: parameter-recovery-figure
+
+# Para no esperar al bucle anterior: load() carga su resultado guardado
+load(file = here("output", "day4_06_parameter_recovery_crossed.RData"))
+
+# Los nombres de los parámetros, en el orden de las columnas de params y
+# escritos de forma que los paneles los muestren en griego
+recovery_names <- c("beta[0]", "beta[1]", "sigma", "tau[w]", "tau[u0]",
+                    "tau[u1]", "rho")
+
+# El orden de los paneles en la figura
+recovery_order <- c("beta[0]", "beta[1]", "tau[u0]", "tau[u1]", "rho",
+                    "tau[w]", "sigma")
+
+# Las 1000 estimaciones de cada parámetro, en una sola tabla: las siete
+# columnas de params, una debajo de otra
+recovery <- data.frame(
+  parameter = factor(x = rep(x = recovery_names, each = nrow(params)),
+                     levels = recovery_order),
+  estimate = as.vector(params)
+)
+
+# El valor con el que se generaron los datos, para la línea roja
+recovery_truth <- data.frame(
+  parameter = factor(x = recovery_names, levels = recovery_order),
+  value = c(725, 50, 200, 15, 150, 20, -0.5)
+)
+
+# Un histograma por parámetro y, en rojo, su valor real
+ggplot(data = recovery, mapping = aes(x = estimate)) +
+  geom_histogram(bins = 30, fill = "grey70", colour = "white") +
+  geom_vline(data = recovery_truth, mapping = aes(xintercept = value),
+             colour = "firebrick", linewidth = 0.8) +
+  facet_wrap(facets = vars(parameter), scales = "free", ncol = 4,
+             labeller = label_parsed) +
+  labs(x = NULL, y = NULL) +
+  theme_classic(base_size = 11) +
+  theme(strip.background = element_blank(),
+        strip.text = element_text(size = 12),
+        panel.spacing.x = unit(1.4, units = "lines"),
+        axis.line.y = element_blank(), axis.text.y = element_blank(),
+        axis.ticks.y = element_blank())
+```
+
+# Session information
+
+```{r}
+#| label: session-info
+
+sessionInfo()
+```

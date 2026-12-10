@@ -11,6 +11,11 @@
 # minutes to fit (kb_max_72, exercise 2.3) is published so it can be read
 **/output/*
 !exercises/output/kb_max_72.rds
+# the results of the Day 4 simulation loops are published too, so that the
+# class scripts can load them instead of waiting for the loops
+!exercises/output/day4_0*.RData
+!exercises/output/power_grid_sub_eff.RData
+!exercises/output/power_grid_2d.RData
 __pycache__/
 
 # --- Office lock files (created while a document is open) ---
@@ -47,9 +52,17 @@ exercises/data/raw_data/jatos_results_*.txt
 exercises/data/processed_data/*
 !exercises/data/processed_data/ldt_rt.csv
 !exercises/data/processed_data/ldt_accuracy.csv
+# the lexical decision data that tutorial 4.7 models (from the author's thesis)
+!exercises/data/processed_data/ldt_data.csv
 
 # --- data that the scripts download themselves (Brown, 2021, from OSF) ---
 exercises/data/raw_data/rt_dummy_data.csv
 exercises/data/raw_data/rt_dummy_data_interaction.csv
 exercises/data/raw_data/acc_dummy_data.csv
 .Rproj.user
+
+# --- local copy of the Shiny power app (Schoemann et al., 2017): third-party
+# code, stays local; exercises/scripts/day4_09 downloads it from GitHub ---
+/exercises/docs/
+# the script that downloads and runs that app stays local too
+exercises/scripts/day4_09_shiny_power_mediation.R

@@ -1,0 +1,362 @@
+---
+title: "4.1 · Diseño between-subjects: código y ejercicios"
+abstract: |
+  El código del tutorial 4.1, desde la sección «Preparación», para ejecutarlo paso a paso. Al final, los ejercicios.
+author: "Filip Andras — CIMCYC, Universidad de Granada"
+date: today
+lang: es
+format:
+  html:
+    theme: cosmo
+    toc: true
+    toc-location: left
+    embed-resources: true
+    include-in-header:
+      - text: |
+          <style>
+          /* no horizontal scrollbar on wide console output (required) */
+          pre, pre code { white-space: pre-wrap; word-wrap: break-word; }
+          </style>
+execute:
+  warning: false
+  message: false
+---
+
+# Simular un experimento en R
+
+## Preparación
+
+```{r}
+#| label: install-packages
+#| eval: false
+
+# install.packages("MASS")     # para la distribución normal multivariante
+# install.packages("lme4")     # para los modelos mixtos
+# install.packages("lmerTest") # para los p-valores de los modelos mixtos
+# install.packages("ggplot2")  # para los gráficos
+# install.packages("rio")      # para importar datos (se usa en el tutorial 4.7)
+```
+
+```{r}
+#| label: setup
+
+library(MASS)
+library(lme4)
+library(lmerTest)
+library(ggplot2)
+
+options(scipen = 999) # evita la notación científica
+options(width = 120)  # salida de consola más ancha para el HTML
+set.seed(42)          # semilla para que los resultados se puedan reproducir
+```
+
+## Un conjunto de datos
+
+```{r}
+#| label: generate-between-subjects-data
+
+# Identificador del sujeto, factor de condición y codificación numérica de la
+# condición
+subj     <- 1:20
+cond     <- rep(c("freq_high", "freq_low"), each = 10)
+cond_dev <- ifelse(cond == "freq_high", -0.5, 0.5)
+
+# Tiempos de respuesta: intercepto + diferencia x codificación + ruido
+rt <- 725 + 50 * cond_dev + rnorm(n = 20, mean = 0, sd = 200)
+
+sim_dat <- data.frame(subj = subj,
+                      cond = cond,
+                      cond_dev = cond_dev,
+                      rt = rt)
+```
+
+```{r}
+#| label: print-sim-dat
+
+sim_dat
+```
+
+```{r}
+#| label: ttest-sim-dat
+
+t.test(rt ~ cond_dev, data = sim_dat)
+```
+
+## Una función
+
+```{r}
+#| label: define-betwsubj-simdat-ldt
+
+betwsubj_simdat_ldt <- function(n = 10,
+                                b0 = 725,
+                                b1 = 50,
+                                sigma = 200) {
+  # Generar los datos
+  subj     <- 1:(2 * n)
+  cond     <- factor(rep(c("freq_high", "freq_low"), each = n))
+  cond_dev <- ifelse(cond == "freq_high", -0.5, 0.5)
+
+  rt <- b0 + b1 * cond_dev + rnorm(n = 2 * n, mean = 0, sd = sigma)
+
+  sim_dat <- data.frame(subj = subj,
+                        cond = cond,
+                        cond_dev = cond_dev,
+                        rt = rt)
+}
+```
+
+```{r}
+#| label: demo-100-iter-loop
+#| eval: false
+
+for (i in 1:100) {
+  sim_dat <- betwsubj_simdat_ldt()
+}
+```
+
+# Calcular la potencia
+
+## El bucle
+
+```{r}
+#| label: power-simulation-ttest
+
+nsim  <- 1000          # número de simulaciones
+pvals <- rep(NA, nsim) # vector para guardar los p-valores
+
+for (i in 1:nsim) {
+  sim_dat  <- betwsubj_simdat_ldt()
+  pvals[i] <- t.test(rt ~ cond_dev, data = sim_dat)$p.value
+}
+
+power <- mean(pvals < 0.05)
+power
+```
+
+## Variar la N
+
+```{r}
+#| label: power-grid-sample-sizes
+
+# La cuadrícula: los tamaños de muestra, en participantes por grupo
+sample_sizes <- c(10, 50, 100, 150, 200, 250, 300, 350, 400, 450)
+
+power_grid       <- data.frame(n = sample_sizes)
+power_grid$power <- NA
+
+nsim <- 1000 # simulaciones por tamaño de muestra
+
+# Bucle 2: una vuelta por cada tamaño de muestra
+for (row in 1:nrow(power_grid)) {
+  n_subj <- power_grid$n[row]
+  print(paste("Evaluando n =", n_subj)) # mensaje para seguir el avance
+
+  pvals <- rep(NA, nsim)
+  # Bucle 1: nsim conjuntos de datos, con un test y un p-valor cada uno
+  for (i in 1:nsim) {
+    sim_dat  <- betwsubj_simdat_ldt(n = n_subj)
+    pvals[i] <- t.test(rt ~ cond_dev, data = sim_dat)$p.value
+  }
+  power_grid$power[row] <- mean(pvals < 0.05)
+}
+
+power_grid
+```
+
+```{r}
+#| label: power-curve-figure
+
+# La curva de potencia: un punto por cada fila de power_grid.
+# Las líneas discontinuas marcan el 80 % y el 95 %
+ggplot(data = power_grid, mapping = aes(x = n, y = power)) +
+  geom_hline(yintercept = c(0.80, 0.95), linetype = "dashed") +
+  geom_line(colour = "firebrick", linewidth = 0.8) +
+  geom_point(colour = "firebrick", size = 2.6) +
+  scale_x_continuous(breaks = sample_sizes) +
+  scale_y_continuous(limits = c(0, 1),
+                     breaks = seq(from = 0, to = 1, by = 0.2)) +
+  labs(x = "Participantes por grupo (n)", y = "Potencia") +
+  theme_classic(base_size = 13)
+```
+
+```{r}
+#| label: power-analytical-ttest
+
+round(power.t.test(delta = 50, n = 10,
+                   sd = 200,
+                   type = "two.sample",
+                   alternative = "two.sided",
+                   strict = TRUE)$power,
+      digits = 3)
+```
+
+<!-- ejercicios -->
+
+El código de cada ejercicio ya está escrito: cambia solo las líneas marcadas con `CAMBIA_AQUI`.
+
+# Ejercicio 1. El bucle
+
+El bucle hace 1000 simulaciones con `betwsubj_simdat_ldt()` y sus valores por defecto (10 participantes por grupo, 50 ms de diferencia y una desviación típica de 200 ms). En cada vuelta guarda en `pvals` el *p*-valor de `t.test()`. Al final calcula la potencia. Ejecútalo.
+
+¿Qué potencia sale?
+
+```{r}
+#| label: ex1-loop
+
+nsim  <- 1000          # número de simulaciones
+pvals <- rep(NA, nsim) # vector para guardar los p-valores
+
+for (i in 1:nsim) {
+  # Paso I: generar los datos
+  sim_dat  <- betwsubj_simdat_ldt()
+  # Paso II: hacer el test y guardar su p-valor
+  pvals[i] <- t.test(rt ~ cond_dev, data = sim_dat)$p.value
+}
+
+# Paso IV: la potencia es la proporción de p-valores por debajo de .05
+power <- mean(pvals < 0.05)
+power
+```
+
+# Ejercicio 2. Una diferencia de 50 ms
+
+Es el bucle del ejercicio 1, con los cuatro argumentos escritos en la llamada a la función: `n`, `b0 = 725`, `b1 = 50` y `sigma = 200`. Cambia `n` hasta que la potencia llegue a 0.80.
+
+Empieza con `n <- 10` y dóblalo cada vez que no llegues. Cuando te pases, afina.
+
+¿Cuántos participantes por grupo hacen falta?
+
+```{r}
+#| label: ex2-diff50
+
+n <- 10   # CAMBIA_AQUI
+
+pvals <- rep(NA, nsim)
+for (i in 1:nsim) {
+  sim_dat  <- betwsubj_simdat_ldt(n = n,
+                                  b0 = 725,
+                                  b1 = 50,
+                                  sigma = 200)
+  pvals[i] <- t.test(rt ~ cond_dev, data = sim_dat)$p.value
+}
+
+power <- mean(pvals < 0.05)
+power
+```
+
+# Ejercicio 3. Una diferencia de 30 ms
+
+Repite la búsqueda con una diferencia más pequeña: `b1 = 30`. La desviación típica sigue en 200 ms. Cambia `b1` y busca `n` como en el ejercicio 2.
+
+¿Cuántos participantes por grupo hacen falta ahora?
+
+```{r}
+#| label: ex3-diff30
+
+n <- 10   # CAMBIA_AQUI
+
+pvals <- rep(NA, nsim)
+for (i in 1:nsim) {
+  sim_dat  <- betwsubj_simdat_ldt(n = n,
+                                  b0 = 725,
+                                  b1 = 50,      # CAMBIA_AQUI
+                                  sigma = 200)
+  pvals[i] <- t.test(rt ~ cond_dev, data = sim_dat)$p.value
+}
+
+power <- mean(pvals < 0.05)
+power
+```
+
+# Ejercicio 4. La mitad de ruido
+
+Vuelve a la diferencia de 50 ms (`b1 = 50`) y baja la desviación típica a la mitad: `sigma = 100`. Cambia `sigma` y busca `n` como en el ejercicio 2.
+
+¿Cuántos participantes por grupo hacen falta?
+
+```{r}
+#| label: ex4-sd100
+
+n <- 10   # CAMBIA_AQUI
+
+pvals <- rep(NA, nsim)
+for (i in 1:nsim) {
+  sim_dat  <- betwsubj_simdat_ldt(n = n,
+                                  b0 = 725,
+                                  b1 = 50,
+                                  sigma = 200)   # CAMBIA_AQUI
+  pvals[i] <- t.test(rt ~ cond_dev, data = sim_dat)$p.value
+}
+
+power <- mean(pvals < 0.05)
+power
+```
+
+# Ejercicio 5. El bucle doble
+
+El bucle 2 da una vuelta por cada tamaño de muestra de `sample_sizes`. Dentro va el bucle 1, el de los ejercicios anteriores, con una diferencia de 50 ms y una desviación típica de 200 ms.
+
+Ejecútalo con la cuadrícula del tutorial y mira en `power_grid` entre qué dos tamaños de muestra se cruza el 80 %. Cambia `sample_sizes` por un rango más estrecho entre esos dos tamaños.
+
+¿Con cuántos participantes por grupo se llega al 80 %?
+
+```{r}
+#| label: ex5-double-loop
+
+# La cuadrícula: los tamaños de muestra, en participantes por grupo
+sample_sizes <- c(10, 50, 100, 150, 200, 250, 300, 350, 400, 450) # CAMBIA_AQUI
+
+power_grid       <- data.frame(n = sample_sizes)
+power_grid$power <- NA
+
+nsim <- 1000 # simulaciones por tamaño de muestra
+
+# Bucle 2: una vuelta por cada tamaño de muestra
+for (row in 1:nrow(power_grid)) {
+  n_subj <- power_grid$n[row]
+  print(paste("Evaluando n =", n_subj)) # mensaje para seguir el avance
+
+  pvals <- rep(NA, nsim)
+  # Bucle 1: nsim conjuntos de datos, con un test y un p-valor cada uno
+  for (i in 1:nsim) {
+    sim_dat  <- betwsubj_simdat_ldt(n = n_subj,
+                                    b0 = 725,
+                                    b1 = 50,
+                                    sigma = 200)
+    pvals[i] <- t.test(rt ~ cond_dev, data = sim_dat)$p.value
+  }
+  power_grid$power[row] <- mean(pvals < 0.05)
+}
+
+power_grid
+```
+
+# Ejercicio 6. La solución analítica
+
+Comprueba las tres respuestas con `power.t.test()`. Recibe la diferencia (`delta`), la desviación típica (`sd`) y `power = 0.80`, con `type = "two.sample"` y `alternative = "two.sided"`, y devuelve el `n` por grupo. La primera llamada es la del ejercicio 2. En las otras dos, cambia `delta` y `sd`.
+
+¿Coinciden con las de la simulación?
+
+```{r}
+#| label: ex6-analytical
+
+# Ejercicio 2: diferencia de 50 ms, desviación típica de 200 ms
+power.t.test(delta = 50, sd = 200, power = 0.80,
+             type = "two.sample", alternative = "two.sided")
+
+# Ejercicio 3: diferencia de 30 ms, desviación típica de 200 ms
+power.t.test(delta = 50, sd = 200, power = 0.80,   # CAMBIA_AQUI
+             type = "two.sample", alternative = "two.sided")
+
+# Ejercicio 4: diferencia de 50 ms, desviación típica de 100 ms
+power.t.test(delta = 50, sd = 200, power = 0.80,   # CAMBIA_AQUI
+             type = "two.sample", alternative = "two.sided")
+```
+
+# Session information
+
+```{r}
+#| label: session-info
+
+sessionInfo()
+```

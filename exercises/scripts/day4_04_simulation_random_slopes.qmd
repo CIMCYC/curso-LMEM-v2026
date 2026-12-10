@@ -1,0 +1,525 @@
+---
+title: "4.4 · Pendientes variables por sujeto: código"
+abstract: |
+  El código del tutorial 4.4, desde la sección «Preparación», para ejecutarlo paso a paso.
+author: "Filip Andras — CIMCYC, Universidad de Granada"
+date: today
+lang: es
+format:
+  html:
+    theme: cosmo
+    toc: true
+    toc-location: left
+    embed-resources: true
+    include-in-header:
+      - text: |
+          <style>
+          /* no horizontal scrollbar on wide console output (required) */
+          pre, pre code { white-space: pre-wrap; word-wrap: break-word; }
+          </style>
+execute:
+  warning: false
+  message: false
+---
+
+# Simular un experimento en R
+
+## Preparación
+
+Abre antes el proyecto `exercises.Rproj`: `here()` busca los archivos desde ahí.
+
+```{r}
+#| label: install-packages
+#| eval: false
+
+# install.packages("MASS")     # para la distribución normal multivariante
+# install.packages("lme4")     # para los modelos mixtos
+# install.packages("lmerTest") # para los p-valores de los modelos mixtos
+# install.packages("ggplot2")  # para los gráficos
+# install.packages("rio")      # para importar datos (se usa en el tutorial 4.7)
+# install.packages("here")     # para las rutas desde la raíz del proyecto
+```
+
+```{r}
+#| label: setup
+
+library(MASS)
+library(lme4)
+library(lmerTest)
+library(ggplot2)
+library(here)
+
+options(scipen = 999) # evita la notación científica
+options(width = 120)  # salida de consola más ancha para el HTML
+set.seed(42)          # semilla para que los resultados se puedan reproducir
+
+# Si no está abierto el proyecto exercises.Rproj, here() apunta a otra
+# carpeta y no encuentra los archivos: mejor parar aquí con un mensaje claro
+if (!file.exists(here("exercises.Rproj"))) {
+  stop("Abre el proyecto exercises.Rproj (carpeta exercises) y vuelve a ejecutar el bloque.")
+}
+```
+
+## Un conjunto de datos
+
+```{r}
+#| label: generate-slope-adjustments-u1
+
+n <- 20 # sujetos
+k <- 20 # ensayos por condición
+
+# Ajuste de la pendiente de cada sujeto
+u1 <- round(rnorm(n = n, mean = 0, sd = 20))
+u1
+```
+
+```{r}
+#| label: show-mean-slope-plus-u1
+
+# El efecto de la frecuencia en cada sujeto: 50 ms más su ajuste
+50 + u1
+```
+
+```{r}
+#| label: subject-effects-figure
+
+# El efecto de cada sujeto: los 50 ms del promedio más su ajuste
+subject_effects <- data.frame(subj = 1:n, effect = 50 + u1)
+
+# Un punto por sujeto. La línea discontinua marca los 50 ms del promedio
+ggplot(data = subject_effects, mapping = aes(x = subj, y = effect)) +
+  geom_hline(yintercept = 50, linetype = "dashed", linewidth = 0.6) +
+  geom_segment(mapping = aes(xend = subj, yend = 50), colour = "grey70") +
+  geom_point(size = 2.6, colour = "grey35") +
+  scale_x_continuous(breaks = 1:n) +
+  labs(x = "subj", y = "Efecto (ms)") +
+  theme_classic(base_size = 12)
+```
+
+```{r}
+#| label: generate-rt-varying-slopes
+
+# El diseño del tutorial 4.3: cada sujeto, k ensayos en cada condición
+subj     <- rep(rep(1:n, each = k), times = 2)
+cond     <- rep(c("freq_high", "freq_low"), each = n * k)
+cond_dev <- ifelse(cond == "freq_high", -0.5, 0.5)
+
+sim_dat <- data.frame(subj = subj,
+                      cond = cond,
+                      cond_dev = cond_dev)
+
+# Tiempos de respuesta: intercepto + intercepto del sujeto +
+# (diferencia + pendiente del sujeto) x codificación + ruido
+rt <- 725 +
+  rep(rep(round(rnorm(n = n, mean = 0, sd = 150)), each = k), times = 2) +
+  (50 +
+     rep(rep(round(rnorm(n = n, mean = 0, sd = 20)), each = k), times = 2)) *
+    cond_dev +
+  rnorm(n = n * k * 2, mean = 0, sd = 200)
+
+sim_dat$rt <- rt
+```
+
+```{r}
+#| label: print-sim-dat
+
+head(sim_dat)
+```
+
+```{r}
+#| label: bysubject-slopes-figure
+
+# Los dieciséis primeros sujetos, un panel cada uno: sus cuarenta tiempos
+# (puntos) y su recta de regresión (rojo).
+# position_jitter() separa un poco los puntos para que no se tapen
+ggplot(data = subset(x = sim_dat, subset = subj <= 16),
+       mapping = aes(x = cond_dev, y = rt)) +
+  geom_point(position = position_jitter(width = 0.07, height = 0, seed = 1),
+             colour = "grey45", alpha = 0.5, size = 0.8) +
+  geom_smooth(method = "lm", formula = y ~ x, se = FALSE,
+              colour = "firebrick", linewidth = 0.8) +
+  facet_wrap(facets = vars(subj), ncol = 4) +
+  scale_x_continuous(breaks = c(-0.5, 0.5), labels = c("-0.5", "+0.5"),
+                     limits = c(-0.85, 0.85)) +
+  labs(x = "cond_dev", y = "rt (ms)") +
+  theme_classic(base_size = 11) +
+  theme(strip.background = element_blank())
+```
+
+## Ajustar el modelo
+
+```{r}
+#| label: lmer-uncorrelated-slopes-summary
+
+m3 <- lmer(rt ~ 1 + cond_dev +
+             (1 + cond_dev || subj),
+           data = sim_dat,
+           control = lmerControl(calc.derivs = FALSE))
+
+summary(m3)
+```
+
+## Un proceso generativo más sofisticado
+
+```{r}
+#| label: build-u-matrix-adjustments
+
+n <- 20 # sujetos
+k <- 20 # ensayos por condición
+
+subj     <- rep(rep(1:n, each = k), times = 2)
+cond     <- rep(c("freq_high", "freq_low"), each = n * k)
+cond_dev <- ifelse(cond == "freq_high", -0.5, 0.5)
+
+sim_dat <- data.frame(subj = subj,
+                      cond = cond,
+                      cond_dev = cond_dev)
+
+tau_u0 <- 150 # desviación típica de los interceptos de los sujetos
+tau_u1 <- 20  # desviación típica de las pendientes de los sujetos
+
+# Los ajustes de cada sujeto, una fila por sujeto
+u <- data.frame(subject = 1:n,
+                u0 = rnorm(n = n, mean = 0, sd = tau_u0),
+                u1 = rnorm(n = n, mean = 0, sd = tau_u1))
+head(u)
+```
+
+```{r}
+#| label: u-lines-figure
+
+# La recta real de cada sujeto, con los ajustes de u: su tiempo con la
+# frecuencia alta (cond_dev = -0.5) y con la baja (cond_dev = +0.5)
+u_lines <- data.frame(rt_high = 725 + u$u0 - (50 + u$u1) / 2,
+                      rt_low = 725 + u$u0 + (50 + u$u1) / 2)
+
+# Una recta por sujeto (gris) y la del promedio, de 700 a 750 ms (rojo)
+ggplot(data = u_lines) +
+  geom_segment(mapping = aes(x = -0.5, xend = 0.5, y = rt_high, yend = rt_low),
+               colour = "grey45", alpha = 0.7, linewidth = 0.4) +
+  annotate(geom = "segment", x = -0.5, xend = 0.5, y = 700, yend = 750,
+           colour = "firebrick", linewidth = 1.2) +
+  scale_x_continuous(breaks = c(-0.5, 0.5),
+                     labels = c("-0.5\nfreq_high", "+0.5\nfreq_low"),
+                     limits = c(-0.9, 0.9)) +
+  labs(x = "cond_dev", y = "rt (ms)") +
+  theme_classic(base_size = 13)
+```
+
+```{r}
+#| label: generate-rt-row-by-row
+
+nrows <- nrow(sim_dat)
+rt    <- rep(NA, nrows)
+
+b0    <- 725
+b1    <- 50
+sigma <- 200
+
+for (i in 1:nrows) {
+  rt[i] <- b0 +
+    u[sim_dat[i, ]$subj, ]$u0 +
+    (b1 + u[sim_dat[i, ]$subj, ]$u1) * sim_dat[i, ]$cond_dev +
+    rnorm(n = 1, mean = 0, sd = sigma)
+}
+
+sim_dat$rt <- rt
+```
+
+```{r}
+#| label: walk-through-row1-lookup
+
+i <- 1
+
+# Sujeto de la primera fila de sim_dat
+sim_dat[i, ]$subj
+
+# Ajuste del intercepto de ese sujeto
+u[sim_dat[i, ]$subj, ]$u0
+
+# Ajuste de la pendiente de ese sujeto
+u[sim_dat[i, ]$subj, ]$u1
+```
+
+```{r}
+#| label: print-sim-dat-row-by-row
+
+head(sim_dat)
+```
+
+```{r}
+#| label: sim-dat-means-figure
+
+# El tiempo medio de cada sujeto en cada condición
+subj_means <- aggregate(rt ~ subj + cond_dev, data = sim_dat, FUN = mean)
+
+# Las medias de la muestra, una por condición
+cond_means <- aggregate(rt ~ cond_dev, data = sim_dat, FUN = mean)
+
+# Una línea por sujeto (gris), las medias de la muestra (rojo) y
+# las medias reales, 700 y 750 ms (línea discontinua)
+ggplot(data = subj_means, mapping = aes(x = cond_dev, y = rt)) +
+  geom_line(mapping = aes(group = subj), colour = "grey45", alpha = 0.7,
+            linewidth = 0.4) +
+  annotate(geom = "segment", x = -0.5, xend = 0.5, y = 700, yend = 750,
+           linetype = "dashed", linewidth = 0.6) +
+  geom_line(data = cond_means, colour = "firebrick", linewidth = 0.9) +
+  geom_point(data = cond_means, colour = "firebrick", size = 3.2) +
+  scale_x_continuous(breaks = c(-0.5, 0.5),
+                     labels = c("-0.5\nfreq_high", "+0.5\nfreq_low"),
+                     limits = c(-0.9, 0.9)) +
+  labs(x = "cond_dev", y = "rt (ms)") +
+  theme_classic(base_size = 13)
+```
+
+```{r}
+#| label: lmer-m3-check-sanity
+
+m3_check <- lmer(rt ~ 1 + cond_dev +
+                   (1 + cond_dev || subj),
+                 data = sim_dat,
+                 control = lmerControl(calc.derivs = FALSE))
+```
+
+```{r}
+#| label: lmer-m3-check-summary
+
+summary(m3_check)
+```
+
+## Una función
+
+```{r}
+#| label: define-gendat-ldt
+
+gendat_ldt <- function(n = 20,         # sujetos
+                       k = 20,         # ensayos por condición y sujeto
+                       b0 = 725,       # intercepto
+                       b1 = 50,        # efecto de la frecuencia
+                       tau_u0 = 150,   # sd de los interceptos de los sujetos
+                       tau_u1 = 20,    # sd de las pendientes de los sujetos
+                       sigma = 200) {  # sd del ruido
+  # Los ajustes de cada sujeto
+  u <- data.frame(subject = 1:n,
+                  u0 = rnorm(n = n, mean = 0, sd = tau_u0),
+                  u1 = rnorm(n = n, mean = 0, sd = tau_u1))
+
+  # El diseño
+  subj     <- rep(rep(1:n, each = k), times = 2)
+  cond     <- rep(c("freq_high", "freq_low"), each = n * k)
+  cond_dev <- ifelse(cond == "freq_high", -0.5, 0.5)
+  sim_dat  <- data.frame(subj = subj,
+                         cond = cond,
+                         cond_dev = cond_dev)
+
+  # Los tiempos de respuesta, fila a fila
+  nrows <- nrow(sim_dat)
+  rt    <- rep(NA, nrows)
+
+  for (i in 1:nrows) {
+    rt[i] <- b0 +
+      u[sim_dat[i, ]$subj, ]$u0 +
+      (b1 + u[sim_dat[i, ]$subj, ]$u1) * sim_dat[i, ]$cond_dev +
+      rnorm(n = 1, mean = 0, sd = sigma)
+  }
+
+  sim_dat$rt <- rt
+  sim_dat
+}
+```
+
+```{r}
+#| label: test-gendat-ldt
+
+sim_dat <- gendat_ldt(n = 20, k = 20, b0 = 725, b1 = 50,
+                      tau_u0 = 100, tau_u1 = 20, sigma = 200)
+
+m <- lmer(rt ~ 1 + cond_dev +
+            (1 + cond_dev || subj),
+          data = sim_dat,
+          control = lmerControl(calc.derivs = FALSE))
+```
+
+```{r}
+#| label: test-gendat-ldt-summary
+
+summary(m)
+```
+
+# Calcular la potencia
+
+## El bucle
+
+```{r}
+#| label: power-simulation-gendat-ldt
+
+set.seed(42)
+
+nsim  <- 1000          # número de simulaciones
+pvals <- rep(NA, nsim) # vector para guardar los p-valores
+
+for (i in 1:nsim) {
+  sim_dat <- gendat_ldt(n = 20, k = 20, b0 = 725, b1 = 50,
+                        tau_u0 = 150, tau_u1 = 20, sigma = 200)
+
+  m <- lmer(rt ~ 1 + cond_dev +
+              (1 + cond_dev || subj),
+            data = sim_dat,
+            control = lmerControl(calc.derivs = FALSE))
+
+  pvals[i] <- summary(m)$coefficients[2, 5]
+}
+
+power <- mean(pvals < 0.05)
+power
+
+# save(nsim, pvals, power,
+#      file = here("output", "day4_04_power_simulation_gendat_ldt.RData"))
+```
+
+```{r}
+#| label: load-power-simulation-gendat-ldt
+
+# Para no esperar al bucle anterior: load() carga su resultado guardado
+load(file = here("output", "day4_04_power_simulation_gendat_ldt.RData"))
+power
+```
+
+## Variar la N
+
+```{r}
+#| label: power-grid-sample-sizes
+
+set.seed(42)
+
+# La cuadrícula: los tamaños de muestra, en número de sujetos
+sample_sizes <- c(5, 10, 15, 20, 25, 30)
+
+power_grid       <- data.frame(n = sample_sizes)
+power_grid$power <- NA
+
+nsim <- 1000 # simulaciones por tamaño de muestra
+
+# Bucle 2: una vuelta por cada tamaño de muestra
+for (row in 1:nrow(power_grid)) {
+  n_subj <- power_grid$n[row]
+  print(paste("Evaluando n =", n_subj)) # mensaje para seguir el avance
+
+  pvals <- rep(NA, nsim)
+  # Bucle 1: nsim conjuntos de datos, con un modelo y un p-valor cada uno
+  for (i in 1:nsim) {
+    sim_dat <- gendat_ldt(n = n_subj)
+
+    m <- lmer(rt ~ 1 + cond_dev +
+                (1 + cond_dev || subj),
+              data = sim_dat,
+              control = lmerControl(calc.derivs = FALSE))
+
+    pvals[i] <- summary(m)$coefficients[2, 5]
+  }
+  power_grid$power[row] <- mean(pvals < 0.05)
+}
+
+power_grid
+
+# save(sample_sizes, power_grid, nsim,
+#      file = here("output", "day4_04_power_grid_sample_sizes.RData"))
+```
+
+```{r}
+#| label: power-curve-figure
+
+# Para no esperar al bucle anterior: load() carga su resultado guardado
+load(file = here("output", "day4_04_power_grid_sample_sizes.RData"))
+
+# La curva de potencia: un punto por cada fila de power_grid.
+# Las líneas discontinuas marcan el 80 % y el 95 %
+ggplot(data = power_grid, mapping = aes(x = n, y = power)) +
+  geom_hline(yintercept = c(0.80, 0.95), linetype = "dashed") +
+  geom_line(colour = "firebrick", linewidth = 0.8) +
+  geom_point(colour = "firebrick", size = 2.6) +
+  scale_x_continuous(breaks = sample_sizes) +
+  scale_y_continuous(limits = c(0, 1),
+                     breaks = seq(from = 0, to = 1, by = 0.2)) +
+  labs(x = "Sujetos (n)", y = "Potencia") +
+  theme_classic(base_size = 13)
+```
+
+# Recuperación de parámetros
+
+```{r}
+#| label: parameter-recovery-gendat-ldt
+
+set.seed(42)
+
+nsim   <- 1000
+params <- matrix(rep(NA, nsim * 5), ncol = 5)
+
+for (i in 1:nsim) {
+  sim_dat <- gendat_ldt(n = 20, k = 40, b0 = 725, b1 = 50,
+                        tau_u0 = 150, tau_u1 = 30, sigma = 200)
+
+  m <- lmer(rt ~ 1 + cond_dev +
+              (1 + cond_dev || subj),
+            data = sim_dat,
+            control = lmerControl(calc.derivs = FALSE))
+
+  params[i, 1] <- summary(m)$coefficients[1, 1] # intercepto
+  params[i, 2] <- summary(m)$coefficients[2, 1] # pendiente
+  params[i, 3] <- attr(VarCorr(m), "sc")        # sd del ruido
+  vc           <- as.data.frame(VarCorr(m))
+  params[i, 4] <- vc$sdcor[1]                   # sd de los interceptos
+  params[i, 5] <- vc$sdcor[2]                   # sd de las pendientes
+}
+
+# save(nsim, params,
+#      file = here("output", "day4_04_parameter_recovery_gendat_ldt.RData"))
+```
+
+```{r}
+#| label: parameter-recovery-figure
+
+# Para no esperar al bucle anterior: load() carga su resultado guardado
+load(file = here("output", "day4_04_parameter_recovery_gendat_ldt.RData"))
+
+# Los nombres de los parámetros, escritos de forma que los paneles los
+# muestren en griego
+recovery_names <- c("beta[0]", "beta[1]", "tau[u0]", "tau[u1]", "sigma")
+
+# Las 1000 estimaciones de cada parámetro, en una sola tabla. En params,
+# la columna 3 es sigma, la 4 es tau_u0 y la 5 es tau_u1
+recovery <- data.frame(
+  parameter = factor(x = rep(x = recovery_names, each = nrow(params)),
+                     levels = recovery_names),
+  estimate = c(params[, 1], params[, 2], params[, 4], params[, 5],
+               params[, 3])
+)
+
+# El valor con el que se generaron los datos, para la línea roja
+recovery_truth <- data.frame(
+  parameter = factor(x = recovery_names, levels = recovery_names),
+  value = c(725, 50, 150, 30, 200)
+)
+
+# Un histograma por parámetro y, en rojo, su valor real
+ggplot(data = recovery, mapping = aes(x = estimate)) +
+  geom_histogram(bins = 30, fill = "grey70", colour = "white") +
+  geom_vline(data = recovery_truth, mapping = aes(xintercept = value),
+             colour = "firebrick", linewidth = 0.9) +
+  facet_wrap(facets = vars(parameter), scales = "free", ncol = 3,
+             labeller = label_parsed) +
+  labs(x = "Estimaci\u00f3n (ms)", y = NULL) +
+  theme_classic(base_size = 12) +
+  theme(strip.background = element_blank(),
+        strip.text = element_text(size = 13),
+        axis.line.y = element_blank(), axis.text.y = element_blank(),
+        axis.ticks.y = element_blank())
+```
+
+# Session information
+
+```{r}
+#| label: session-info
+
+sessionInfo()
+```

@@ -1,0 +1,385 @@
+---
+title: "4.2 · Diseño within-subjects: interceptos variables: código"
+abstract: |
+  El código del tutorial 4.2, desde la sección «Preparación», para ejecutarlo paso a paso.
+author: "Filip Andras — CIMCYC, Universidad de Granada"
+date: today
+lang: es
+format:
+  html:
+    theme: cosmo
+    toc: true
+    toc-location: left
+    embed-resources: true
+    include-in-header:
+      - text: |
+          <style>
+          /* no horizontal scrollbar on wide console output (required) */
+          pre, pre code { white-space: pre-wrap; word-wrap: break-word; }
+          </style>
+execute:
+  warning: false
+  message: false
+---
+
+# Simular un experimento en R
+
+## Preparación
+
+Abre antes el proyecto `exercises.Rproj`: `here()` busca los archivos desde ahí.
+
+```{r}
+#| label: install-packages
+#| eval: false
+
+# install.packages("MASS")     # para la distribución normal multivariante
+# install.packages("lme4")     # para los modelos mixtos
+# install.packages("lmerTest") # para los p-valores de los modelos mixtos
+# install.packages("ggplot2")  # para los gráficos
+# install.packages("rio")      # para importar datos (se usa en el tutorial 4.7)
+# install.packages("here")     # para las rutas desde la raíz del proyecto
+```
+
+```{r}
+#| label: setup
+
+library(MASS)
+library(lme4)
+library(lmerTest)
+library(ggplot2)
+library(here)
+
+options(scipen = 999) # evita la notación científica
+options(width = 120)  # salida de consola más ancha para el HTML
+set.seed(42)          # semilla para que los resultados se puedan reproducir
+
+# Si no está abierto el proyecto exercises.Rproj, here() apunta a otra
+# carpeta y no encuentra los archivos: mejor parar aquí con un mensaje claro
+if (!file.exists(here("exercises.Rproj"))) {
+  stop("Abre el proyecto exercises.Rproj (carpeta exercises) y vuelve a ejecutar el bloque.")
+}
+```
+
+## Un conjunto de datos
+
+```{r}
+#| label: design-vectors
+
+# Identificador del sujeto, factor de condición y codificación numérica de la
+# condición. Cada sujeto aparece dos veces: una por condición
+subj     <- rep(1:10, times = 2)
+cond     <- rep(c("freq_high", "freq_low"), each = 10)
+cond_dev <- ifelse(cond == "freq_high", -0.5, 0.5)
+```
+
+```{r}
+#| label: naive-independent-rt
+#| eval: false
+
+rt <- 725 + 50 * cond_dev + rnorm(n = 20, mean = 0, sd = 200)
+```
+
+```{r}
+#| label: generate-subject-adjustments
+
+# Ajuste al intercepto de cada participante
+u0 <- rnorm(n = 10, mean = 0, sd = 150)
+round(u0)
+```
+
+```{r}
+#| label: subject-baselines
+
+round(725 + u0)
+```
+
+```{r}
+#| label: generate-within-subjects-data
+
+# Tiempos de respuesta: intercepto + ajuste del sujeto + diferencia x
+# codificación + ruido
+rt <- 725 + rep(u0, times = 2) + 50 * cond_dev +
+  rnorm(n = 20, mean = 0, sd = 200)
+
+sim_dat <- data.frame(subj = subj,
+                      cond = cond,
+                      cond_dev = cond_dev,
+                      rt = rt)
+```
+
+```{r}
+#| label: print-sim-dat
+
+sim_dat
+```
+
+```{r}
+#| label: xtabs-one-obs-per-subj-cond
+
+xtabs(~ subj + cond_dev, data = sim_dat)
+```
+
+## Analizar los datos
+
+```{r}
+#| label: paired-ttest
+
+freq_low_vals  <- sim_dat$rt[sim_dat$cond == "freq_low"]
+freq_high_vals <- sim_dat$rt[sim_dat$cond == "freq_high"]
+
+t.test(x = freq_low_vals, y = freq_high_vals, paired = TRUE)
+```
+
+```{r}
+#| label: lmer-random-intercept
+
+m <- lmer(rt ~ 1 + cond_dev +
+            (1 | subj),
+          data = sim_dat,
+          control = lmerControl(calc.derivs = FALSE))
+
+summary(m)
+```
+
+## Una función
+
+```{r}
+#| label: define-withinsubj-simdat
+
+withinsubj_simdat <- function(n = 10,
+                              b0 = 725,
+                              b1 = 50,
+                              tau_u0 = 150,
+                              sigma = 200) {
+  # Generar los datos
+  subj     <- rep(1:n, times = 2)
+  cond     <- factor(rep(c("freq_high", "freq_low"), each = n))
+  cond_dev <- ifelse(cond == "freq_high", -0.5, 0.5)
+  u0       <- rnorm(n = n, mean = 0, sd = tau_u0)
+
+  rt <- b0 + rep(u0, times = 2) + b1 * cond_dev +
+    rnorm(n = 2 * n, mean = 0, sd = sigma)
+
+  sim_dat <- data.frame(subj = subj,
+                        cond = cond,
+                        cond_dev = cond_dev,
+                        rt = rt)
+}
+```
+
+# Recuperación de los parámetros
+
+```{r}
+#| label: parameter-recovery-n10
+
+set.seed(42) # semilla de este bucle
+
+nsim       <- 1000
+params_n10 <- matrix(NA, nrow = nsim, ncol = 4)
+
+for (i in 1:nsim) {
+  sim_dat <- withinsubj_simdat()
+
+  m <- lmer(rt ~ 1 + cond_dev +
+              (1 | subj),
+            data = sim_dat,
+            control = lmerControl(calc.derivs = FALSE))
+
+  params_n10[i, 1] <- summary(m)$coefficients[1, 1]   # intercepto
+  params_n10[i, 2] <- summary(m)$coefficients[2, 1]   # pendiente
+  params_n10[i, 3] <- attr(VarCorr(m)$subj, "stddev") # dt de los interceptos
+  params_n10[i, 4] <- attr(VarCorr(m), "sc")          # dt del ruido
+}
+```
+
+```{r}
+#| label: parameter-recovery-n10-figure
+
+# Los nombres de los parámetros, escritos de forma que los paneles los
+# muestren en griego
+recovery_names <- c("beta[0]", "beta[1]", "tau[u0]", "sigma")
+
+# El valor con el que se generaron los datos, para la línea roja
+recovery_truth <- data.frame(
+  parameter = factor(x = recovery_names, levels = recovery_names),
+  value = c(725, 50, 150, 200)
+)
+
+# Las 1000 estimaciones de cada parámetro, en una sola tabla: las cuatro
+# columnas de params_n10, una debajo de otra
+recovery_n10 <- data.frame(
+  parameter = factor(x = rep(x = recovery_names, each = nrow(params_n10)),
+                     levels = recovery_names),
+  estimate = as.vector(params_n10)
+)
+
+# Un histograma por parámetro y, en rojo, su valor real
+ggplot(data = recovery_n10, mapping = aes(x = estimate)) +
+  geom_histogram(bins = 30, fill = "grey70", colour = "white") +
+  geom_vline(data = recovery_truth, mapping = aes(xintercept = value),
+             colour = "firebrick", linewidth = 0.8) +
+  facet_wrap(facets = vars(parameter), scales = "free",
+             labeller = label_parsed) +
+  labs(x = "Estimaci\u00f3n (ms)", y = NULL) +
+  theme_classic(base_size = 12) +
+  theme(strip.background = element_blank(),
+        strip.text = element_text(size = 13),
+        axis.line.y = element_blank(), axis.text.y = element_blank(),
+        axis.ticks.y = element_blank())
+```
+
+```{r}
+#| label: parameter-recovery-n100
+
+set.seed(42) # semilla de este bucle
+
+nsim        <- 1000
+params_n100 <- matrix(NA, nrow = nsim, ncol = 4)
+
+for (i in 1:nsim) {
+  sim_dat <- withinsubj_simdat(n = 100)
+
+  m <- lmer(rt ~ 1 + cond_dev +
+              (1 | subj),
+            data = sim_dat,
+            control = lmerControl(calc.derivs = FALSE))
+
+  params_n100[i, 1] <- summary(m)$coefficients[1, 1]   # intercepto
+  params_n100[i, 2] <- summary(m)$coefficients[2, 1]   # pendiente
+  params_n100[i, 3] <- attr(VarCorr(m)$subj, "stddev") # dt de los interceptos
+  params_n100[i, 4] <- attr(VarCorr(m), "sc")          # dt del ruido
+}
+```
+
+```{r}
+#| label: parameter-recovery-n100-figure
+
+# La misma tabla con las estimaciones de los 100 participantes
+recovery_n100 <- data.frame(
+  parameter = factor(x = rep(x = recovery_names, each = nrow(params_n100)),
+                     levels = recovery_names),
+  estimate = as.vector(params_n100)
+)
+
+# La misma figura. geom_blank() no dibuja nada: mantiene los ejes de la
+# figura con 10 participantes, para poder comparar las dos
+ggplot(data = recovery_n100, mapping = aes(x = estimate)) +
+  geom_blank(data = recovery_n10) +
+  geom_histogram(bins = 30, fill = "grey70", colour = "white") +
+  geom_vline(data = recovery_truth, mapping = aes(xintercept = value),
+             colour = "firebrick", linewidth = 0.8) +
+  facet_wrap(facets = vars(parameter), scales = "free",
+             labeller = label_parsed) +
+  labs(x = "Estimaci\u00f3n (ms)", y = NULL) +
+  theme_classic(base_size = 12) +
+  theme(strip.background = element_blank(),
+        strip.text = element_text(size = 13),
+        axis.line.y = element_blank(), axis.text.y = element_blank(),
+        axis.ticks.y = element_blank())
+```
+
+# Calcular la potencia
+
+## El bucle
+
+```{r}
+#| label: power-paired-vs-lmer
+
+set.seed(42) # semilla de este bucle
+
+nsim         <- 1000
+pvals_paired <- rep(NA, nsim) # p-valores del test t pareado
+pvals_lmer   <- rep(NA, nsim) # p-valores del modelo mixto
+
+for (i in 1:nsim) {
+  sim_dat <- withinsubj_simdat()
+
+  # Test t pareado
+  freq_low_vals   <- sim_dat$rt[sim_dat$cond == "freq_low"]
+  freq_high_vals  <- sim_dat$rt[sim_dat$cond == "freq_high"]
+  pvals_paired[i] <- t.test(x = freq_low_vals, y = freq_high_vals,
+                            paired = TRUE)$p.value
+
+  # Modelo mixto
+  m <- lmer(rt ~ 1 + cond_dev +
+              (1 | subj),
+            data = sim_dat,
+            control = lmerControl(calc.derivs = FALSE))
+
+  pvals_lmer[i] <- summary(m)$coefficients[2, 5]
+}
+
+power_paired <- mean(pvals_paired < 0.05)
+power_lmer   <- mean(pvals_lmer < 0.05)
+
+power_paired
+power_lmer
+```
+
+## Variar la N
+
+```{r}
+#| label: power-grid-sample-sizes
+
+set.seed(42) # semilla de este bucle
+
+# La cuadrícula: los tamaños de muestra, en número de participantes
+sample_sizes <- c(10, 50, 100, 150, 200, 250, 300, 350, 400, 450)
+
+power_grid       <- data.frame(n = sample_sizes)
+power_grid$power <- NA
+
+nsim <- 1000 # simulaciones por tamaño de muestra
+
+# Bucle 2: una vuelta por cada tamaño de muestra
+for (row in 1:nrow(power_grid)) {
+  n_subj <- power_grid$n[row]
+  print(paste("Evaluando n =", n_subj)) # mensaje para seguir el avance
+
+  pvals <- rep(NA, nsim)
+  # Bucle 1: nsim conjuntos de datos, con un modelo y un p-valor cada uno
+  for (i in 1:nsim) {
+    sim_dat <- withinsubj_simdat(n = n_subj)
+
+    m <- lmer(rt ~ 1 + cond_dev +
+                (1 | subj),
+              data = sim_dat,
+              control = lmerControl(calc.derivs = FALSE))
+
+    pvals[i] <- summary(m)$coefficients[2, 5]
+  }
+  power_grid$power[row] <- mean(pvals < 0.05)
+}
+
+power_grid
+
+# save(sample_sizes, power_grid, nsim,
+#      file = here("output", "day4_02_power_grid_sample_sizes.RData"))
+```
+
+```{r}
+#| label: power-curve-figure
+
+# Para no esperar al bucle anterior: load() carga su resultado guardado
+load(file = here("output", "day4_02_power_grid_sample_sizes.RData"))
+
+# La curva de potencia: un punto por cada fila de power_grid.
+# Las líneas discontinuas marcan el 80 % y el 95 %
+ggplot(data = power_grid, mapping = aes(x = n, y = power)) +
+  geom_hline(yintercept = c(0.80, 0.95), linetype = "dashed") +
+  geom_line(colour = "firebrick", linewidth = 0.8) +
+  geom_point(colour = "firebrick", size = 2.6) +
+  scale_x_continuous(breaks = sample_sizes) +
+  scale_y_continuous(limits = c(0, 1),
+                     breaks = seq(from = 0, to = 1, by = 0.2)) +
+  labs(x = "Participantes (n)", y = "Potencia") +
+  theme_classic(base_size = 13)
+```
+
+# Session information
+
+```{r}
+#| label: session-info
+
+sessionInfo()
+```

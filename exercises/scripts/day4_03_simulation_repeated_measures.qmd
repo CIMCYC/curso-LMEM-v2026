@@ -1,0 +1,300 @@
+---
+title: "4.3 · Múltiples ensayos por participante: código y ejercicios"
+abstract: |
+  El código del tutorial 4.3, desde la sección «Preparación», para ejecutarlo paso a paso. Al final, los ejercicios.
+author: "Filip Andras — CIMCYC, Universidad de Granada"
+date: today
+lang: es
+format:
+  html:
+    theme: cosmo
+    toc: true
+    toc-location: left
+    embed-resources: true
+    include-in-header:
+      - text: |
+          <style>
+          /* no horizontal scrollbar on wide console output (required) */
+          pre, pre code { white-space: pre-wrap; word-wrap: break-word; }
+          </style>
+execute:
+  warning: false
+  message: false
+---
+
+# Simular un experimento en R
+
+## Preparación
+
+Abre antes el proyecto `exercises.Rproj`: `here()` busca los archivos desde ahí.
+
+```{r}
+#| label: install-packages
+#| eval: false
+
+# install.packages("MASS")     # para la distribución normal multivariante
+# install.packages("lme4")     # para los modelos mixtos
+# install.packages("lmerTest") # para los p-valores de los modelos mixtos
+# install.packages("ggplot2")  # para los gráficos
+# install.packages("rio")      # para importar datos (se usa en el tutorial 4.7)
+# install.packages("here")     # para las rutas desde la raíz del proyecto
+```
+
+```{r}
+#| label: setup
+
+library(MASS)
+library(lme4)
+library(lmerTest)
+library(ggplot2)
+library(here)
+
+options(scipen = 999) # evita la notación científica
+options(width = 120)  # salida de consola más ancha para el HTML
+set.seed(42)          # semilla para que los resultados se puedan reproducir
+
+# Si no está abierto el proyecto exercises.Rproj, here() apunta a otra
+# carpeta y no encuentra los archivos: mejor parar aquí con un mensaje claro
+if (!file.exists(here("exercises.Rproj"))) {
+  stop("Abre el proyecto exercises.Rproj (carpeta exercises) y vuelve a ejecutar el bloque.")
+}
+```
+
+## Un conjunto de datos
+
+```{r}
+#| label: build-repeated-measures-design
+
+n <- 20 # participantes
+k <- 20 # ensayos por condición y participante
+
+# Codificación de la condición: cada valor, n * k veces seguidas
+cond_dev <- rep(c(-0.5, 0.5), each = n * k)
+
+# Identificador del sujeto: cada sujeto k veces seguidas, y el vector entero
+# dos veces (una por condición)
+subj <- rep(rep(1:n, each = k), times = 2)
+
+sim_dat <- data.frame(subj = subj,
+                      cond_dev = cond_dev)
+```
+
+```{r}
+#| label: check-dim-sim-dat
+
+dim(sim_dat)
+```
+
+```{r}
+#| label: xtabs-subj-by-cond
+
+xtabs(~ subj + cond_dev, data = sim_dat)
+```
+
+```{r}
+#| label: generate-rt-repeated-measures
+
+# Ajuste del intercepto de cada sujeto (interceptos variables)
+u0 <- rnorm(n = n, mean = 0, sd = 150)
+
+# Antes (tutorial 4.2), con un ensayo por condición:
+# rt <- 725 + rep(u0, times = 2) + 50 * cond_dev +
+#   rnorm(n = 2 * n, mean = 0, sd = 200)
+
+# Ahora, con k ensayos por condición:
+sim_dat$rt <- 725 +
+  rep(rep(u0, each = k), times = 2) +      # ajuste del sujeto
+  50 * cond_dev +                          # efecto de la condición
+  rnorm(n = 2 * n * k, mean = 0, sd = 200) # ruido de cada ensayo
+```
+
+```{r}
+#| label: print-sim-dat
+
+head(sim_dat, n = 10)
+```
+
+## El modelo con interceptos variables
+
+```{r}
+#| label: lmer-varying-intercepts-m2
+
+m2 <- lmer(rt ~ 1 + cond_dev +
+             (1 | subj),
+           data = sim_dat,
+           control = lmerControl(calc.derivs = FALSE))
+
+summary(m2)
+```
+
+## Un primer intento con pendientes variables
+
+```{r}
+#| label: lmer-varying-slopes-m3
+
+m3 <- lmer(rt ~ 1 + cond_dev +
+             (1 + cond_dev | subj),
+           data = sim_dat,
+           control = lmerControl(calc.derivs = FALSE))
+
+summary(m3)
+```
+
+## Una función
+
+```{r}
+#| label: define-repmeas-simdat-ldt
+
+repmeas_simdat_ldt <- function(n = 20,
+                               k = 20,
+                               b0 = 725,
+                               b1 = 50,
+                               tau_u0 = 150,
+                               sigma = 200) {
+  # El diseño: k ensayos por condición y sujeto
+  cond_dev <- rep(c(-0.5, 0.5), each = n * k)
+  subj     <- rep(rep(1:n, each = k), times = 2)
+
+  # Ajuste del intercepto de cada sujeto
+  u0 <- rnorm(n = n, mean = 0, sd = tau_u0)
+
+  # Tiempos de respuesta
+  rt <- b0 +
+    rep(rep(u0, each = k), times = 2) +
+    b1 * cond_dev +
+    rnorm(n = 2 * n * k, mean = 0, sd = sigma)
+
+  sim_dat <- data.frame(subj = subj,
+                        cond_dev = cond_dev,
+                        rt = rt)
+}
+```
+
+# Calcular la potencia
+
+## El bucle
+
+```{r}
+#| label: power-simulation-lmer
+
+set.seed(42)
+
+nsim  <- 1000          # número de simulaciones
+pvals <- rep(NA, nsim) # vector para guardar los p-valores
+
+for (i in 1:nsim) {
+  sim_dat <- repmeas_simdat_ldt()
+
+  m <- lmer(rt ~ 1 + cond_dev +
+              (1 | subj),
+            data = sim_dat,
+            control = lmerControl(calc.derivs = FALSE))
+
+  pvals[i] <- summary(m)$coefficients[2, 5]
+}
+
+power <- mean(pvals < 0.05)
+power
+```
+
+## Variar la N
+
+```{r}
+#| label: power-grid-sample-sizes
+
+set.seed(42)
+
+# La cuadrícula: los tamaños de muestra, en participantes
+sample_sizes <- c(4, 6, 8, 10, 12, 14, 16, 20, 24, 30)
+
+power_grid       <- data.frame(n = sample_sizes)
+power_grid$power <- NA
+
+nsim <- 1000 # simulaciones por tamaño de muestra
+
+# Bucle 2: una vuelta por cada tamaño de muestra
+for (row in 1:nrow(power_grid)) {
+  n_subj <- power_grid$n[row]
+  print(paste("Evaluando n =", n_subj)) # mensaje para seguir el avance
+
+  pvals <- rep(NA, nsim)
+  # Bucle 1: nsim conjuntos de datos, con un modelo y un p-valor cada uno
+  for (i in 1:nsim) {
+    sim_dat <- repmeas_simdat_ldt(n = n_subj)
+
+    m <- lmer(rt ~ 1 + cond_dev +
+                (1 | subj),
+              data = sim_dat,
+              control = lmerControl(calc.derivs = FALSE))
+
+    pvals[i] <- summary(m)$coefficients[2, 5]
+  }
+  power_grid$power[row] <- mean(pvals < 0.05)
+}
+
+power_grid
+
+# save(sample_sizes, power_grid, nsim,
+#      file = here("output", "day4_03_power_grid_sample_sizes.RData"))
+```
+
+```{r}
+#| label: power-curve-figure
+
+# Para no esperar al bucle anterior: load() carga su resultado guardado
+load(file = here("output", "day4_03_power_grid_sample_sizes.RData"))
+
+# La curva de potencia: un punto por cada fila de power_grid.
+# Las líneas discontinuas marcan el 80 % y el 95 %
+ggplot(data = power_grid, mapping = aes(x = n, y = power)) +
+  geom_hline(yintercept = c(0.80, 0.95), linetype = "dashed") +
+  geom_line(colour = "firebrick", linewidth = 0.8) +
+  geom_point(colour = "firebrick", size = 2.6) +
+  scale_x_continuous(breaks = sample_sizes) +
+  scale_y_continuous(limits = c(0, 1),
+                     breaks = seq(from = 0, to = 1, by = 0.2)) +
+  labs(x = "Participantes (n)", y = "Potencia") +
+  theme_classic(base_size = 13)
+```
+
+<!-- ejercicios -->
+
+El código del ejercicio ya está escrito: cambia solo la línea marcada con `CAMBIA_AQUI`.
+
+# Ejercicio 1. El error de tipo I
+
+Cambia `b1` a 0 y ejecuta el bucle. Sin diferencia entre las dos condiciones, cada *p*-valor por debajo de .05 es un error de tipo I.
+
+¿En qué proporción de las simulaciones sale significativo? Debería quedar en torno al 5 %.
+
+```{r}
+#| label: ex1-type1-error
+
+set.seed(42)
+
+nsim  <- 1000          # número de simulaciones
+pvals <- rep(NA, nsim) # vector para guardar los p-valores
+
+for (i in 1:nsim) {
+  sim_dat <- repmeas_simdat_ldt(b1 = 50) # CAMBIA_AQUI
+
+  m <- lmer(rt ~ 1 + cond_dev +
+              (1 | subj),
+            data = sim_dat,
+            control = lmerControl(calc.derivs = FALSE))
+
+  pvals[i] <- summary(m)$coefficients[2, 5]
+}
+
+# La proporción de p-valores por debajo de .05
+type1_error <- mean(pvals < 0.05)
+type1_error
+```
+
+# Session information
+
+```{r}
+#| label: session-info
+
+sessionInfo()
+```
